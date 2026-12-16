@@ -1,12 +1,17 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/MapControls.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
-import { BUILDING_CATEGORIES, CAMPUS_OVERRIDES, PLACE_CATEGORIES, PLACE_NOTES } from './data.js';
+import { BUILDING_CATEGORIES, CAMPUS_OVERRIDES, EXTRA_BUILDINGS, LANDMARKS, PLACE_CATEGORIES, PLACE_NOTES } from './data.js';
 import { MY_PLACES } from './places.js';
 
 const data = await fetch('data/osm.json').then(r => r.json());
 // 좌표: 미터, x = 동쪽(+), z = 남쪽(+), 원점 = 성심교정 중심
 const [[MIN_X, MIN_Z], [MAX_X, MAX_Z]] = data.meta.extent;
+// 위경도 ↔ 로컬 미터 (scripts/build_osm.py 의 to_xz 와 같은 식)
+const [LAT0, LON0] = data.meta.center;
+const M_LON = 111320 * Math.cos(LAT0 * Math.PI / 180), M_LAT = 110574;
+const toXZ = (lat, lon) => [(lon - LON0) * M_LON, -(lat - LAT0) * M_LAT];
+const fromXZ = (x, z) => [LAT0 - z / M_LAT, LON0 + x / M_LON];
 
 /* ───────────────────────── 기본 설정 ───────────────────────── */
 const container = document.getElementById('scene');
@@ -49,7 +54,7 @@ scene.fog = new THREE.Fog(SKY, 2600, 6500);
 const camera = new THREE.PerspectiveCamera(35, 1, 2, 12000);
 const VIEWS = {
   home:   { pos: new THREE.Vector3(-230, 2050, 2450), target: new THREE.Vector3(190, 0, 180) },
-  campus: { pos: new THREE.Vector3(-170, 560, 700),   target: new THREE.Vector3(0, 0, 0) },
+  campus: { pos: new THREE.Vector3(420, 640, 660),   target: new THREE.Vector3(10, 0, 10) },
 };
 camera.position.copy(VIEWS.home.pos);
 
@@ -222,12 +227,23 @@ const campusBuildings = [];   // 선택 가능한 캠퍼스 건물
 const cityGeos = [];
 const allBuildingBoxes = [];
 
-for (const b of data.buildings) {
-  const geo = new THREE.ExtrudeGeometry(shapeOf(b.p), { depth: b.h, bevelEnabled: false });
+// OSM 에 없는 건물(js/data.js EXTRA_BUILDINGS)을 같은 형식으로 추가
+const extraBuildings = EXTRA_BUILDINGS.map(e => ({
+  id: 'x:' + e.id, c: 1, extra: e, h: (e.floors ?? 4) * 3.5 + 1, lv: e.floors,
+  p: e.poly.map(([lat, lng]) => toXZ(lat, lng)),
+  hole: e.hole?.map(([lat, lng]) => toXZ(lat, lng)),
+}));
+// 직접 그린 건물 자리에 있는 OSM 건물은 제외
+const replaced = b => extraBuildings.some(e => insidePolygon(...centroid(b.p), e.p));
+
+for (const b of [...data.buildings.filter(b => !replaced(b)), ...extraBuildings]) {
+  const shape = shapeOf(b.p);
+  if (b.hole) shape.holes.push(new THREE.Path(b.hole.map(([x, z]) => new THREE.Vector2(x, -z))));
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: b.h, bevelEnabled: false });
   geo.rotateX(-Math.PI / 2);
   allBuildingBoxes.push({ bb: bboxOf(b.p), p: b.p });
 
-  const ov = CAMPUS_OVERRIDES[b.id];
+  const ov = b.extra ?? CAMPUS_OVERRIDES[b.id];
   if (b.c && (ov || b.n)) {
     const mat = new THREE.MeshStandardMaterial({ color: C.campusBuilding, roughness: 0.85 });
     const mesh = new THREE.Mesh(geo, mat);
@@ -237,8 +253,8 @@ for (const b of data.buildings) {
     const [cx, cz] = centroid(b.p);
     const item = {
       key: 'b:' + b.id, type: 'building', osmId: b.id,
-      name: ov?.name ?? b.n, ref: b.ref, cat: ov?.cat ?? 'academic', desc: ov?.desc,
-      levels: b.lv, h: b.h, x: cx, z: cz, mesh,
+      name: ov?.name ?? b.n, alt: ov?.alt, ref: ov?.ref ?? b.ref, cat: ov?.cat ?? 'academic', desc: ov?.desc,
+      facilities: ov?.facilities ?? [], levels: ov?.floors ?? b.lv, h: b.h, x: cx, z: cz, mesh, estimated: !!b.extra,
     };
     mesh.userData.item = item;
     campusBuildings.push(item);
@@ -356,14 +372,10 @@ let places = [];
 let ALL = [];
 let byKey = {};
 function rebuildIndex() {
-  ALL = [...campusBuildings, ...stations, ...places];
+  ALL = [...campusBuildings, ...landmarks, ...stations, ...places];
   byKey = Object.fromEntries(ALL.map(i => [i.key, i]));
 }
 
-// 위경도 → 로컬 미터 (scripts/build_osm.py 의 to_xz 와 같은 식)
-const [LAT0, LON0] = data.meta.center;
-const toXZ = (lat, lon) => [(lon - LON0) * 111320 * Math.cos(LAT0 * Math.PI / 180), -(lat - LAT0) * 110574];
-const fromXZ = (x, z) => [LAT0 - z / 110574, LON0 + x / (111320 * Math.cos(LAT0 * Math.PI / 180))];
 
 // 직접 추가한 가게 (js/places.js)
 const myPlaces = MY_PLACES.flatMap((p, n) => {
@@ -404,6 +416,14 @@ for (const b of campusBuildings) {
   el.textContent = b.name;
   b.el = el;
 }
+const landmarks = LANDMARKS.map(l => {
+  const [x, z] = toXZ(l.lat, l.lng);
+  const el = document.createElement('div');
+  el.className = 'label landmark' + (l.kind === 'gate' ? ' gate' : '');
+  el.textContent = l.name;
+  labelLayer.appendChild(el);
+  return { key: 'l:' + l.name, type: 'landmark', name: l.name, x, z, h: 2, el };
+});
 for (const s of stations) {
   const el = document.createElement('div');
   el.className = 'label station';
@@ -464,13 +484,13 @@ function updateLabels() {
   const visiblePlace = p => placesMode ? placeFilter(p) : camDist < 1300;
   // 우선순위: 선택 > 호버 > 역 > (맛집 탭이면 추천 맛집 > 맛집) > 건물
   const prio = i => (i.key === selectedKey ? 1000 : 0) + (i === hovered ? 500 : 0) + (i.type === 'station' ? 300 : 0)
-    + (i.type === 'place' ? (placesMode ? 200 : 0) + (i.note?.pick ? 50 : 0) : 100);
+    + (i.type === 'place' ? (placesMode ? 200 : 0) + (i.note?.pick ? 50 : 0) : i.type === 'landmark' ? (i.name === '정문' ? 150 : 50) : 100);
   const order = ALL.map((i, n) => [prio(i), n, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
   occ.clear();
   for (const [, , i] of order) {
     const pinned = i.key === selectedKey || i === hovered;
     if (i.type === 'place' && !visiblePlace(i) && !pinned) { setVisible(i, false); continue; }
-    tmpV.set(i.x, i.type === 'building' ? i.h + 6 : i.type === 'station' ? i.h : 3, i.z).project(camera);
+    tmpV.set(i.x, i.type === 'building' ? i.h + 6 : i.type === 'station' ? i.h : i.type === 'landmark' ? i.h : 3, i.z).project(camera);
     const x = (tmpV.x * .5 + .5) * W, y = (-tmpV.y * .5 + .5) * H;
     if (!(tmpV.z < 1 && x > -60 && x < W + 60 && y > -30 && y < H + 40)) { setVisible(i, false); continue; }
 
@@ -496,7 +516,8 @@ function updateLabels() {
     }
     const lw = (i.lw ??= i.el.offsetWidth || 80);
     const r = [x - lw / 2 - 2, y - 30, x + lw / 2 + 2, y];
-    const show = (pinned || isFree(...r)) && (i.type === 'station' || !placesMode || camDist < 900 || pinned);
+    const show = (pinned || isFree(...r)) && (i.type === 'station' || !placesMode || camDist < 900 || pinned)
+      && (i.type !== 'landmark' || camDist < 1400);
     if (show) take(...r);
     setVisible(i, show);
     i.el.classList.toggle('active', i.key === selectedKey);
@@ -604,12 +625,12 @@ function renderBuildings() {
   const q = $('#search-buildings').value.trim().toLowerCase();
   const items = campusBuildings
     .filter(b => !buildingCat || b.cat === buildingCat)
-    .filter(b => !q || b.name.toLowerCase().includes(q) || (b.ref ?? '').toLowerCase().includes(q))
+    .filter(b => !q || [b.name, b.alt, b.ref, ...b.facilities].some(t => (t ?? '').toLowerCase().includes(q)))
     .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   $('#count-buildings').textContent = `${items.length}개`;
   $('#list-buildings').innerHTML = items.length ? items.map(b => `
     <li data-key="${b.key}" class="${b.key === selectedKey ? 'active' : ''}">
-      <span class="name">${b.name}</span><span class="code">${b.ref ?? ''}</span><span class="chev">›</span></li>`).join('')
+      <span class="name">${b.name}${b.alt ? `<span class="sub2">${b.alt}</span>` : ''}${q && !b.name.toLowerCase().includes(q) && b.facilities.some(f => f.toLowerCase().includes(q)) ? `<span class="sub2 hit">${b.facilities.filter(f => f.toLowerCase().includes(q)).join(' · ')}</span>` : ''}</span><span class="code">${b.ref ?? ''}</span><span class="chev">›</span></li>`).join('')
     : '<li class="empty">검색 결과가 없습니다</li>';
 }
 
@@ -671,17 +692,18 @@ function showDetail(i) {
     const cat = BUILDING_CATEGORIES[i.cat];
     html = `
       <div class="thumb">건물 사진 영역</div>
-      <h3>${i.name}</h3>
+      <h3>${i.name}${i.ref ? ` <span class="ref">${i.ref}</span>` : ''}</h3>
+      ${i.alt ? `<p class="catline">${i.alt}</p>` : ''}
       <div class="meta">
         <span class="tag" style="background:${cat.color}1a;color:${cat.color}">${cat.label}</span>
-        ${i.ref ? `<span class="tag">${i.ref}</span>` : ''}
         ${i.levels ? `<span class="tag">지상 ${i.levels}층</span>` : ''}
+        ${i.estimated ? '<span class="tag">위치 추정</span>' : ''}
       </div>
-      <p>${i.desc ?? '건물 설명은 추후 입력 예정입니다.'}</p>
-      <dl>
-        <dt>주요 시설</dt><dd>— (추후 입력)</dd>
-        <dt>운영 시간</dt><dd>— (추후 입력)</dd>
-      </dl>`;
+      ${i.desc ? `<p>${i.desc}</p>` : ''}
+      <div class="menu"><b>시설</b>${i.facilities.length
+        ? `<ul>${i.facilities.map(f => `<li>${f}</li>`).join('')}</ul>`
+        : '<p class="muted">등록된 시설 정보가 없습니다.</p>'}</div>
+      <p class="source">건물 이름·동 코드: 학교 공식 캠퍼스맵 · 시설: 제31대 총학생회 「가대Map.zip」</p>`;
   } else if (i.type === 'place') {
     const cat = PLACE_CATEGORIES[i.cat];
     const q = encodeURIComponent(i.name + ' 부천');

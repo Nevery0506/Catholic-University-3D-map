@@ -292,3 +292,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .coord-card .x { border: 0; background: none; font-size: 18px; color: var(--ink-2); }
 .detail .menu { margin-top: 14px; font-size: 14px; }
 .detail .menu ul { margin: 6px 0 0; padding-left: 18px; color: #3d4046; line-height: 1.7; }
+.label.landmark { background: rgba(255,255,255,.82); color: #5d6168; font-weight: 600; font-size: 11.5px; padding: 4px 9px; pointer-events: none; }
+.label.landmark.gate { background: #2f3337; color: #fff; font-weight: 700; }
+.detail h3 .ref { font-size: 14px; color: var(--ink-2); background: var(--soft); padding: 2px 8px; border-radius: 8px; vertical-align: 3px; }
+.detail .muted { color: var(--ink-3); font-size: 13px; margin: 6px 0 0; }
+.list .sub2.hit { color: var(--accent); }
