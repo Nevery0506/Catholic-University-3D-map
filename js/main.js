@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { MapControls } from 'three/addons/MapControls.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { BUILDING_CATEGORIES, CAMPUS_OVERRIDES, PLACE_CATEGORIES, PLACE_NOTES } from './data.js';
+import { KAKAO_JS_KEY } from './config.js';
+import { loadKakaoPlaces, kakaoKind } from './kakao.js';
 
 const data = await fetch('data/osm.json').then(r => r.json());
 // 좌표: 미터, x = 동쪽(+), z = 남쪽(+), 원점 = 성심교정 중심
@@ -347,12 +349,30 @@ const svg = name => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
 
 /* ───────────────────────── 항목: 맛집 · 역 ───────────────────────── */
 const stations = data.stations.map(s => ({ key: 's:' + s.n, type: 'station', name: s.n, x: s.x, z: s.z, h: 14 }));
-const places = data.pois.map(p => ({
-  key: 'p:' + p.id, type: 'place', id: p.id, name: p.n, cat: p.k, cuisine: p.cu, hours: p.oh, phone: p.ph, web: p.web,
+const osmPlaces = data.pois.map(p => ({
+  key: 'p:' + p.id, type: 'place', source: 'osm', id: p.id, name: p.n, cat: p.k, cuisine: p.cu, hours: p.oh, phone: p.ph,
   x: p.x, z: p.z, note: PLACE_NOTES[p.id],
 }));
-const ALL = [...campusBuildings, ...stations, ...places];
-const byKey = Object.fromEntries(ALL.map(i => [i.key, i]));
+let places = [];
+let ALL = [];
+let byKey = {};
+function rebuildIndex() {
+  ALL = [...campusBuildings, ...stations, ...places];
+  byKey = Object.fromEntries(ALL.map(i => [i.key, i]));
+}
+
+// 위경도 → 로컬 미터 (scripts/build_osm.py 의 to_xz 와 같은 식)
+const [LAT0, LON0] = data.meta.center;
+const toXZ = (lat, lon) => [(lon - LON0) * 111320 * Math.cos(LAT0 * Math.PI / 180), -(lat - LAT0) * 110574];
+function fromKakao(k) {
+  const [x, z] = toXZ(+k.y, +k.x);
+  const parts = (k.category_name || '').split(' > ');
+  return {
+    key: 'k:' + k.id, type: 'place', source: 'kakao', id: k.id, name: k.place_name, cat: kakaoKind(k),
+    sub: parts.slice(1).join(' › ') || k.category_group_name, phone: k.phone,
+    addr: k.road_address_name || k.address_name, url: k.place_url, x, z, note: PLACE_NOTES[k.id],
+  };
+}
 
 // 거리 계산 (캠퍼스는 경계까지, 역은 역 중심까지)
 function distToCampus(x, z) {
@@ -382,59 +402,97 @@ for (const s of stations) {
   el.innerHTML = svg('train') + s.name;
   s.el = el;
 }
-for (const p of places) {
-  const el = document.createElement('div');
-  const cat = PLACE_CATEGORIES[p.cat];
-  el.className = 'poi notext';
-  el.innerHTML = `<span class="pin" style="background:${cat.color}">${svg(cat.icon)}</span><span class="txt">${p.name}</span>`;
-  p.el = el;
-}
-for (const i of ALL) {
+function attach(i) {
   i.el.addEventListener('click', () => select(i.key));
   i.el.addEventListener('mouseenter', () => setHover(i));
   i.el.addEventListener('mouseleave', () => setHover(null));
   labelLayer.appendChild(i.el);
 }
+[...campusBuildings, ...stations].forEach(attach);
+
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// 가게 목록 교체/추가 (OSM → 카카오)
+function setPlaces(list, { append = false } = {}) {
+  if (!append) { for (const p of places) p.el.remove(); places = []; }
+  const fresh = list.filter(p => !byKey[p.key]);
+  for (const p of fresh) {
+    const cat = PLACE_CATEGORIES[p.cat];
+    const el = document.createElement('div');
+    el.className = 'poi notext hidden';
+    el.innerHTML = `<span class="pin" style="background:${cat.color}">${svg(cat.icon)}</span><span class="txt">${esc(p.name)}</span>`;
+    p.el = el;
+    attach(p);
+  }
+  for (const p of fresh) p.tw = p.el.lastChild.offsetWidth || 60; // 한 번만 측정 (매 프레임 레이아웃 방지)
+  places = places.concat(fresh);
+  rebuildIndex();
+  if (selectedKey && !byKey[selectedKey]) selectedKey = null;
+  schedulePlacesRender();
+}
+let renderTimer = null;
+function schedulePlacesRender() {
+  if (renderTimer) return;
+  renderTimer = setTimeout(() => { renderTimer = null; renderPlaces(); }, 250);
+}
 
 const tmpV = new THREE.Vector3();
+// 화면을 격자로 나눠 이미 차지한 칸을 기록 → 겹치는 라벨·핀은 숨김 (우선순위 높은 것부터 배치)
+const CELL = 14;
+const occ = new Set();
+function cellsOf(l, t, r, b, fn) {
+  for (let cx = Math.floor(l / CELL); cx <= Math.floor(r / CELL); cx++)
+    for (let cy = Math.floor(t / CELL); cy <= Math.floor(b / CELL); cy++) if (fn(cx * 4096 + cy)) return true;
+  return false;
+}
+const isFree = (l, t, r, b) => !cellsOf(l, t, r, b, k => occ.has(k));
+const take = (l, t, r, b) => cellsOf(l, t, r, b, k => { occ.add(k); });
+function setVisible(i, v) { if (i.shown !== v) { i.el.classList.toggle('hidden', !v); i.shown = v; } }
+
 function updateLabels() {
   const W = container.clientWidth, H = container.clientHeight;
   const camDist = camera.position.distanceTo(controls.target);
   const placesMode = tab === 'places';
   const visiblePlace = p => placesMode ? placeFilter(p) : camDist < 1300;
-  // 우선순위: 선택 > 역 > (맛집 탭이면 맛집) > 건물
+  // 우선순위: 선택 > 호버 > 역 > (맛집 탭이면 추천 맛집 > 맛집) > 건물
   const prio = i => (i.key === selectedKey ? 1000 : 0) + (i === hovered ? 500 : 0) + (i.type === 'station' ? 300 : 0)
-    + (i.type === 'place' ? (placesMode ? 200 : 0) + (i.note?.pick ? 20 : 0) : 100);
-  const order = [...ALL].sort((a, b) => prio(b) - prio(a));
-  const placed = [];
-  for (const i of order) {
+    + (i.type === 'place' ? (placesMode ? 200 : 0) + (i.note?.pick ? 50 : 0) : 100);
+  const order = ALL.map((i, n) => [prio(i), n, i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  occ.clear();
+  for (const [, , i] of order) {
+    const pinned = i.key === selectedKey || i === hovered;
+    if (i.type === 'place' && !visiblePlace(i) && !pinned) { setVisible(i, false); continue; }
     tmpV.set(i.x, i.type === 'building' ? i.h + 6 : i.type === 'station' ? i.h : 3, i.z).project(camera);
     const x = (tmpV.x * .5 + .5) * W, y = (-tmpV.y * .5 + .5) * H;
-    const onScreen = tmpV.z < 1 && x > -60 && x < W + 60 && y > -30 && y < H + 40;
+    if (!(tmpV.z < 1 && x > -60 && x < W + 60 && y > -30 && y < H + 40)) { setVisible(i, false); continue; }
 
     if (i.type === 'place') {
-      const show = onScreen && visiblePlace(i);
-      i.el.classList.toggle('hidden', !show);
-      i.el.classList.toggle('dim', !placesMode && i.key !== selectedKey);
-      i.el.classList.toggle('active', i.key === selectedKey);
-      let text = false;
-      if (show && (placesMode || i.key === selectedKey || i === hovered) && (camDist < 1500 || i.key === selectedKey || i === hovered)) {
-        const tw = (i.el.lastChild.offsetWidth || 60);
-        const r = { l: x + 6, r: x + 16 + tw, t: y - 11, b: y + 11 };
-        if (!placed.some(o => r.l < o.r && r.r > o.l && r.t < o.b && r.b > o.t)) { placed.push(r); text = true; }
+      const pr = [x - 10, y - 10, x + 10, y + 10];
+      if (!pinned && !isFree(...pr)) { setVisible(i, false); continue; }
+      take(...pr);
+      setVisible(i, true);
+      const state = `${placesMode}|${i.key === selectedKey}`;
+      if (i.state !== state) {
+        i.el.classList.toggle('dim', !placesMode && i.key !== selectedKey);
+        i.el.classList.toggle('active', i.key === selectedKey);
+        i.state = state;
       }
-      i.el.classList.toggle('notext', !text);
+      let text = false;
+      if ((placesMode && camDist < 1500) || pinned) {
+        const tr = [x + 12, y - 10, x + 18 + (i.tw ?? 60), y + 10];
+        if (pinned || isFree(...tr)) { take(...tr); text = true; }
+      }
+      if (i.text !== text) { i.el.classList.toggle('notext', !text); i.text = text; }
       i.el.style.transform = `translate(${(x - 11).toFixed(1)}px, ${(y - 11).toFixed(1)}px)`;
       continue;
     }
-    const lw = i.el.offsetWidth || 80, lh = 28;
-    const r = { l: x - lw / 2 - 3, r: x + lw / 2 + 3, t: y - lh - 2, b: y + 2 };
-    const overlap = placed.some(o => r.l < o.r && r.r > o.l && r.t < o.b && r.b > o.t);
-    const show = onScreen && !overlap && (i.type === 'station' || !placesMode || camDist < 900 || i.key === selectedKey);
-    if (show) placed.push(r);
-    i.el.classList.toggle('hidden', !show);
+    const lw = (i.lw ??= i.el.offsetWidth || 80);
+    const r = [x - lw / 2 - 2, y - 30, x + lw / 2 + 2, y];
+    const show = (pinned || isFree(...r)) && (i.type === 'station' || !placesMode || camDist < 900 || pinned);
+    if (show) take(...r);
+    setVisible(i, show);
     i.el.classList.toggle('active', i.key === selectedKey);
-    i.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+    if (show) i.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
   }
 }
 
@@ -570,14 +628,16 @@ function renderPlaces() {
   chips($('#chips-places'), PLACE_GROUPS.map(([k, l, c]) => [k, l, c]), placeCat, k => { placeCat = k; renderPlaces(); });
   const o = ORIGINS.find(o => o.key === origin);
   const items = places.filter(placeFilter).map(p => ({ p, d: o.dist(p) })).sort((a, b) => (b.p.note?.pick ? 1 : 0) - (a.p.note?.pick ? 1 : 0) || a.d - b.d);
-  $('#count-places').textContent = `${items.length}곳`;
-  $('#list-places').innerHTML = items.length ? items.map(({ p, d }) => {
+  $('#count-places').textContent = `${items.length.toLocaleString()}곳`;
+  const LIMIT = 200;
+  $('#list-places').innerHTML = (items.length ? items.slice(0, LIMIT).map(({ p, d }) => {
     const cat = PLACE_CATEGORIES[p.cat];
     return `<li data-key="${p.key}" class="${p.key === selectedKey ? 'active' : ''}">
       <span class="dot" style="background:${cat.color}">${svg(cat.icon)}</span>
-      <span class="name">${p.name}${p.note?.pick ? '<span class="pick">추천</span>' : ''}<span class="sub2">${cat.label} · ${d < 1 ? '캠퍼스 안' : `${o.label}에서 ${fmtDist(d)}`}</span></span>
+      <span class="name">${esc(p.name)}${p.note?.pick ? '<span class="pick">추천</span>' : ''}<span class="sub2">${esc(p.sub ?? cat.label)} · ${d < 1 ? '캠퍼스 안' : `${o.label}에서 ${fmtDist(d)}`}</span></span>
       <span class="chev">›</span></li>`;
-  }).join('') : '<li class="empty">검색 결과가 없습니다</li>';
+  }).join('') : '<li class="empty">검색 결과가 없습니다</li>')
+    + (items.length > LIMIT ? `<li class="empty">가까운 ${LIMIT}곳만 표시 · 검색이나 분류로 좁혀 보세요</li>` : '');
 }
 
 for (const id of ['#list-buildings', '#list-places']) {
@@ -617,23 +677,27 @@ function showDetail(i) {
     const cat = PLACE_CATEGORIES[i.cat];
     const q = encodeURIComponent(i.name + ' 부천');
     html = `
-      <h3>${i.name}</h3>
+      <h3>${esc(i.name)}</h3>
       <div class="meta">
         <span class="tag" style="background:${cat.color}1a;color:${cat.color}">${cat.label}</span>
         ${i.note?.pick ? '<span class="tag" style="background:#e0663a;color:#fff">추천</span>' : ''}
       </div>
-      ${i.note?.memo ? `<p>${i.note.memo}</p>` : ''}
+      ${i.sub ? `<p class="catline">${esc(i.sub)}</p>` : ''}
+      ${i.note?.memo ? `<p>${esc(i.note.memo)}</p>` : ''}
       <div class="dist">
         ${ORIGINS.map(o => { const d = o.dist(i); return `<div><span>${o.label}</span><b>${fmtDist(d)}${d >= 1 ? ` · 도보 약 ${walkMin(d)}분` : ''}</b></div>`; }).join('')}
       </div>
       <dl>
-        ${i.hours ? `<dt>영업 시간</dt><dd>${i.hours}</dd>` : ''}
-        ${i.phone ? `<dt>전화</dt><dd>${i.phone}</dd>` : ''}
+        ${i.addr ? `<dt>주소</dt><dd>${esc(i.addr)}</dd>` : ''}
+        ${i.hours ? `<dt>영업 시간</dt><dd>${esc(i.hours)}</dd>` : ''}
+        ${i.phone ? `<dt>전화</dt><dd><a href="tel:${esc(i.phone)}">${esc(i.phone)}</a></dd>` : ''}
       </dl>
       <div class="links">
+        ${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">카카오맵 상세</a>`
+                : `<a href="https://map.kakao.com/?q=${q}" target="_blank" rel="noopener">카카오맵</a>`}
         <a href="https://map.naver.com/p/search/${q}" target="_blank" rel="noopener">네이버 지도</a>
-        <a href="https://map.kakao.com/?q=${q}" target="_blank" rel="noopener">카카오맵</a>
-      </div>`;
+      </div>
+      <p class="source">정보 출처: ${i.source === 'kakao' ? '카카오 로컬' : 'OpenStreetMap'}</p>`;
   } else {
     html = `
       <h3>${i.name}</h3>
@@ -661,9 +725,38 @@ $('#btn-zoom-in').onclick = () => zoom(0.65);
 $('#btn-zoom-out').onclick = () => zoom(1.5);
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && selectedKey) $('#btn-back').click(); });
 
+rebuildIndex();
 renderBuildings();
 renderOrigins();
+setPlaces(osmPlaces);
 renderPlaces();
+
+/* ───────────────────────── 카카오 로컬 연동 ───────────────────────── */
+const kakaoKey = new URLSearchParams(location.search).get('kakao') || KAKAO_JS_KEY;
+const sourceEl = $('#places-source');
+if (!kakaoKey) {
+  sourceEl.textContent = 'OpenStreetMap 데이터 · 카카오 키를 설정하면 더 많은 가게가 표시됩니다';
+} else {
+  sourceEl.textContent = '카카오 로컬에서 불러오는 중…';
+  let first = true, total = 0;
+  const [s, w, n, e] = data.meta.bbox;
+  loadKakaoPlaces({
+    key: kakaoKey, bbox: [s, w, n, e],
+    onBatch: batch => {
+      if (first) { setPlaces([]); first = false; }   // 카카오 결과가 오면 OSM 가게는 내림
+      setPlaces(batch.map(fromKakao), { append: true });
+      total += batch.length;
+      sourceEl.textContent = `카카오 로컬에서 불러오는 중… ${total.toLocaleString()}곳`;
+    },
+  }).then(({ count, requests }) => {
+    sourceEl.textContent = `카카오 로컬 · ${count.toLocaleString()}곳 (실시간 조회)`;
+    console.info(`[kakao] ${count} places, ${requests} requests`);
+  }).catch(err => {
+    console.warn('[kakao]', err);
+    if (first) sourceEl.textContent = `카카오 연동 실패 — OpenStreetMap 데이터 표시 중 (${err.message})`;
+    else sourceEl.textContent = `카카오 로컬 · 일부만 불러옴 (${err.message})`;
+  });
+}
 
 /* ───────────────────────── 렌더 루프 ───────────────────────── */
 // 우측 패널에 가려지지 않도록 화면 중심을 왼쪽으로 이동 (데스크톱)
