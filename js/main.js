@@ -2,8 +2,7 @@ import * as THREE from 'three';
 import { MapControls } from 'three/addons/MapControls.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { BUILDING_CATEGORIES, CAMPUS_OVERRIDES, PLACE_CATEGORIES, PLACE_NOTES } from './data.js';
-import { KAKAO_JS_KEY } from './config.js';
-import { loadKakaoPlaces, kakaoKind } from './kakao.js';
+import { MY_PLACES } from './places.js';
 
 const data = await fetch('data/osm.json').then(r => r.json());
 // 좌표: 미터, x = 동쪽(+), z = 남쪽(+), 원점 = 성심교정 중심
@@ -364,15 +363,24 @@ function rebuildIndex() {
 // 위경도 → 로컬 미터 (scripts/build_osm.py 의 to_xz 와 같은 식)
 const [LAT0, LON0] = data.meta.center;
 const toXZ = (lat, lon) => [(lon - LON0) * 111320 * Math.cos(LAT0 * Math.PI / 180), -(lat - LAT0) * 110574];
-function fromKakao(k) {
-  const [x, z] = toXZ(+k.y, +k.x);
-  const parts = (k.category_name || '').split(' > ');
-  return {
-    key: 'k:' + k.id, type: 'place', source: 'kakao', id: k.id, name: k.place_name, cat: kakaoKind(k),
-    sub: parts.slice(1).join(' › ') || k.category_group_name, phone: k.phone,
-    addr: k.road_address_name || k.address_name, url: k.place_url, x, z, note: PLACE_NOTES[k.id],
-  };
-}
+const fromXZ = (x, z) => [LAT0 - z / 110574, LON0 + x / (111320 * Math.cos(LAT0 * Math.PI / 180))];
+
+// 직접 추가한 가게 (js/places.js)
+const myPlaces = MY_PLACES.flatMap((p, n) => {
+  if (!p.name || !PLACE_CATEGORIES[p.cat] || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) {
+    console.warn('[places.js] 건너뜀 — name, cat, lat, lng 를 확인하세요:', p);
+    return [];
+  }
+  const [x, z] = toXZ(p.lat, p.lng);
+  return [{
+    key: 'm:' + n, type: 'place', source: 'mine', name: p.name, cat: p.cat, sub: p.sub,
+    hours: p.hours, phone: p.phone, addr: p.addr, menu: [].concat(p.menu ?? []), tags: [].concat(p.tags ?? []),
+    x, z, note: { pick: !!p.pick, memo: p.memo },
+  }];
+});
+// 직접 추가한 가게와 같은 OSM 가게(같은 이름, 80m 이내)는 숨김
+const norm = t => t.replace(/\s+/g, '').toLowerCase();
+const visibleOsm = osmPlaces.filter(o => !myPlaces.some(m => norm(m.name) === norm(o.name) && Math.hypot(m.x - o.x, m.z - o.z) < 80));
 
 // 거리 계산 (캠퍼스는 경계까지, 역은 역 중심까지)
 function distToCampus(x, z) {
@@ -555,6 +563,7 @@ renderer.domElement.addEventListener('pointermove', ev => {
 renderer.domElement.addEventListener('pointerdown', ev => (downAt = [ev.clientX, ev.clientY]));
 renderer.domElement.addEventListener('pointerup', ev => {
   if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 5) return;
+  if (pickMode) return pickCoord(ev);
   const b = pick(ev);
   if (b) select(b.key);
 });
@@ -684,6 +693,8 @@ function showDetail(i) {
       </div>
       ${i.sub ? `<p class="catline">${esc(i.sub)}</p>` : ''}
       ${i.note?.memo ? `<p>${esc(i.note.memo)}</p>` : ''}
+      ${i.tags?.length ? `<div class="meta">${i.tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div>` : ''}
+      ${i.menu?.length ? `<div class="menu"><b>대표 메뉴</b><ul>${i.menu.map(m => `<li>${esc(m)}</li>`).join('')}</ul></div>` : ''}
       <div class="dist">
         ${ORIGINS.map(o => { const d = o.dist(i); return `<div><span>${o.label}</span><b>${fmtDist(d)}${d >= 1 ? ` · 도보 약 ${walkMin(d)}분` : ''}</b></div>`; }).join('')}
       </div>
@@ -693,11 +704,10 @@ function showDetail(i) {
         ${i.phone ? `<dt>전화</dt><dd><a href="tel:${esc(i.phone)}">${esc(i.phone)}</a></dd>` : ''}
       </dl>
       <div class="links">
-        ${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">카카오맵 상세</a>`
-                : `<a href="https://map.kakao.com/?q=${q}" target="_blank" rel="noopener">카카오맵</a>`}
-        <a href="https://map.naver.com/p/search/${q}" target="_blank" rel="noopener">네이버 지도</a>
+        <a href="https://map.naver.com/p/search/${q}" target="_blank" rel="noopener">네이버 지도에서 검색</a>
+        <a href="https://map.kakao.com/?q=${q}" target="_blank" rel="noopener">카카오맵에서 검색</a>
       </div>
-      <p class="source">정보 출처: ${i.source === 'kakao' ? '카카오 로컬' : 'OpenStreetMap'}</p>`;
+      <p class="source">정보 출처: ${i.source === 'mine' ? '직접 추가 (js/places.js)' : 'OpenStreetMap'}</p>`;
   } else {
     html = `
       <h3>${i.name}</h3>
@@ -728,35 +738,54 @@ window.addEventListener('keydown', e => { if (e.key === 'Escape' && selectedKey)
 rebuildIndex();
 renderBuildings();
 renderOrigins();
-setPlaces(osmPlaces);
+setPlaces([...myPlaces, ...visibleOsm]);
 renderPlaces();
 
-/* ───────────────────────── 카카오 로컬 연동 ───────────────────────── */
-const kakaoKey = new URLSearchParams(location.search).get('kakao') || KAKAO_JS_KEY;
-const sourceEl = $('#places-source');
-if (!kakaoKey) {
-  sourceEl.textContent = 'OpenStreetMap 데이터 · 카카오 키를 설정하면 더 많은 가게가 표시됩니다';
-} else {
-  sourceEl.textContent = '카카오 로컬에서 불러오는 중…';
-  let first = true, total = 0;
-  const [s, w, n, e] = data.meta.bbox;
-  loadKakaoPlaces({
-    key: kakaoKey, bbox: [s, w, n, e],
-    onBatch: batch => {
-      if (first) { setPlaces([]); first = false; }   // 카카오 결과가 오면 OSM 가게는 내림
-      setPlaces(batch.map(fromKakao), { append: true });
-      total += batch.length;
-      sourceEl.textContent = `카카오 로컬에서 불러오는 중… ${total.toLocaleString()}곳`;
-    },
-  }).then(({ count, requests }) => {
-    sourceEl.textContent = `카카오 로컬 · ${count.toLocaleString()}곳 (실시간 조회)`;
-    console.info(`[kakao] ${count} places, ${requests} requests`);
-  }).catch(err => {
-    console.warn('[kakao]', err);
-    if (first) sourceEl.textContent = `카카오 연동 실패 — OpenStreetMap 데이터 표시 중 (${err.message})`;
-    else sourceEl.textContent = `카카오 로컬 · 일부만 불러옴 (${err.message})`;
-  });
+$('#places-source').textContent = `직접 추가 ${myPlaces.length}곳 · OpenStreetMap ${visibleOsm.length}곳`;
+
+/* ───────────────────────── 좌표 찍기 (가게 추가용) ───────────────────────── */
+let pickMode = false;
+const coordCard = $('#coord-card');
+const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const pickMarker = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 30, 16).translate(0, 15, 0), new THREE.MeshBasicMaterial({ color: 0xe0663a }));
+pickMarker.visible = false;
+scene.add(pickMarker);
+
+function setPickMode(on) {
+  pickMode = on;
+  $('#btn-pick').classList.toggle('on', on);
+  renderer.domElement.classList.toggle('crosshair', on);
+  if (!on) { coordCard.classList.add('hidden'); pickMarker.visible = false; }
+  else { coordCard.classList.remove('hidden'); coordCard.innerHTML = '<p class="hint">가게 위치를 클릭하세요</p>'; placeCard(null); }
 }
+function placeCard(ev) {
+  const r = container.getBoundingClientRect();
+  if (!ev) { coordCard.style.left = '70px'; coordCard.style.top = '18px'; return; }
+  coordCard.style.left = Math.min(ev.clientX - r.left + 14, r.width - 400) + 'px';
+  coordCard.style.top = Math.min(ev.clientY - r.top + 14, r.height - 160) + 'px';
+}
+function pickCoord(ev) {
+  const r = renderer.domElement.getBoundingClientRect();
+  pointer.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.ray.intersectPlane(ground, new THREE.Vector3());
+  if (!hit) return;
+  const [lat, lng] = fromXZ(hit.x, hit.z);
+  pickMarker.position.set(hit.x, 0, hit.z);
+  pickMarker.visible = true;
+  const line = `{ name: '', cat: 'korean', lat: ${lat.toFixed(6)}, lng: ${lng.toFixed(6)} },`;
+  coordCard.innerHTML = `
+    <div class="row"><b>${lat.toFixed(6)}, ${lng.toFixed(6)}</b><button class="x" title="닫기">×</button></div>
+    <code>${line}</code>
+    <div class="row"><button class="copy">복사</button><span class="hint">js/places.js 의 MY_PLACES 에 붙여넣기</span></div>`;
+  coordCard.querySelector('.copy').onclick = e => {
+    navigator.clipboard?.writeText(line).then(() => (e.target.textContent = '복사됨'), () => (e.target.textContent = '직접 선택해 복사하세요'));
+  };
+  coordCard.querySelector('.x').onclick = () => setPickMode(false);
+  placeCard(ev);
+}
+$('#btn-pick').onclick = () => setPickMode(!pickMode);
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && pickMode) setPickMode(false); });
 
 /* ───────────────────────── 렌더 루프 ───────────────────────── */
 // 우측 패널에 가려지지 않도록 화면 중심을 왼쪽으로 이동 (데스크톱)

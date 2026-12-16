@@ -51,10 +51,8 @@ export const PLACE_CATEGORIES = {
   convenience: { label: '편의점',     color: '#3a8f6b', icon: 'bag' },
 };
 
-// 직접 고른 맛집 정보
-// key = 카카오 장소 ID (카카오맵 장소 URL place.map.kakao.com/<ID> 의 숫자) 또는 OSM poi id ('n1234567890')
-// 카카오 정책상 장소 ID 외의 응답 데이터(이름·주소 등)는 저장하지 않습니다.
-// pick: true 면 '추천' 배지, memo: 한 줄 소개
+// OpenStreetMap 에서 온 가게에 메모·추천 표시를 붙일 때 (key = osm.json 의 poi id, 예: 'n1234567890')
+// 새 가게를 추가하려면 js/places.js 를 쓰세요.
 export const PLACE_NOTES = {
   // n1234567890: { pick: true, memo: '학생들이 자주 가는 국밥집' },
 };
