@@ -3,8 +3,10 @@ import { MapControls } from 'three/addons/MapControls.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { BUILDING_CATEGORIES, CAMPUS_OVERRIDES, EXTRA_BUILDINGS, LANDMARKS, PLACE_CATEGORIES, PLACE_NOTES } from './data.js';
 import { MY_PLACES } from './places.js';
+import { createTransit } from './transit.js';
 
 const data = await fetch('data/osm.json').then(r => r.json());
+let transit = null;   // 교통 탭 (아래에서 생성)
 // 좌표: 미터, x = 동쪽(+), z = 남쪽(+), 원점 = 성심교정 중심
 const [[MIN_X, MIN_Z], [MAX_X, MAX_Z]] = data.meta.extent;
 // 위경도 ↔ 로컬 미터 (scripts/build_osm.py 의 to_xz 와 같은 식)
@@ -481,7 +483,7 @@ function updateLabels() {
   const W = container.clientWidth, H = container.clientHeight;
   const camDist = camera.position.distanceTo(controls.target);
   const placesMode = tab === 'places';
-  const visiblePlace = p => placesMode ? placeFilter(p) : camDist < 1300;
+  const visiblePlace = p => placesMode ? placeFilter(p) : tab !== 'transit' && camDist < 1300;
   // 우선순위: 선택 > 호버 > 역 > (맛집 탭이면 추천 맛집 > 맛집) > 건물
   const prio = i => (i.key === selectedKey ? 1000 : 0) + (i === hovered ? 500 : 0) + (i.type === 'station' ? 300 : 0)
     + (i.type === 'place' ? (placesMode ? 200 : 0) + (i.note?.pick ? 50 : 0) : i.type === 'landmark' ? (i.name === '정문' ? 150 : 50) : 100);
@@ -563,7 +565,7 @@ function stepFlight(now) {
   controls.target.lerpVectors(flight.t0, flight.t1, e);
   if (k === 1) flight = null;
 }
-controls.addEventListener('start', () => (flight = null));
+controls.addEventListener('start', () => { flight = null; transit?.stopFollow(); });
 
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
@@ -585,6 +587,11 @@ renderer.domElement.addEventListener('pointerdown', ev => (downAt = [ev.clientX,
 renderer.domElement.addEventListener('pointerup', ev => {
   if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 5) return;
   if (pickMode) return pickCoord(ev);
+  if (transit) {
+    raycaster.setFromCamera(pointer, camera);
+    const v = transit.pick(raycaster);
+    if (v) { selectedKey = null; paint(); return transit.follow(v.id); }
+  }
   const b = pick(ev);
   if (b) select(b.key);
 });
@@ -598,13 +605,20 @@ function showTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === name));
   $('#view-buildings').classList.toggle('hidden', name !== 'buildings');
   $('#view-places').classList.toggle('hidden', name !== 'places');
+  $('#view-transit').classList.toggle('hidden', name !== 'transit');
   $('#view-detail').classList.add('hidden');
+  document.querySelectorAll('.nav a[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === name));
+  transit?.setActive(name === 'transit');
   $('#panel').classList.remove('collapsed');
   resize();
 }
 document.querySelectorAll('.tab').forEach(t => (t.onclick = () => {
   selectedKey = null; paint(); showTab(t.dataset.tab);
-  if (t.dataset.tab === 'places') flyTo(VIEWS.home.pos.clone(), VIEWS.home.target.clone());
+  if (t.dataset.tab === 'places' || t.dataset.tab === 'transit') flyTo(VIEWS.home.pos.clone(), VIEWS.home.target.clone());
+}));
+document.querySelectorAll('.nav a[data-nav]').forEach(a => (a.onclick = e => {
+  e.preventDefault();
+  document.querySelector(`.tab[data-tab="${a.dataset.nav}"]`)?.click();
 }));
 
 function chips(el, entries, current, onPick) {
@@ -739,6 +753,7 @@ function showDetail(i) {
   $('#detail').innerHTML = html;
   $('#view-buildings').classList.add('hidden');
   $('#view-places').classList.add('hidden');
+  $('#view-transit').classList.add('hidden');
   $('#view-detail').classList.remove('hidden');
   $('#panel').classList.remove('collapsed');
   resize();
@@ -824,8 +839,25 @@ function resize() {
 new ResizeObserver(resize).observe(container);
 resize();
 
+/* ───────────────────────── 교통 (버스·전철) ───────────────────────── */
+try {
+  transit = await createTransit({
+    scene, camera, container, layer: labelLayer, view: $('#view-transit'), extent: data.meta.extent,
+    onFly: (pos, target, ms) => flyTo(pos, target, ms),
+    onActivate: () => {
+      $('#view-detail').classList.add('hidden');
+      $('#view-transit').classList.remove('hidden');
+      if ($('#panel').classList.contains('collapsed')) { $('#panel').classList.remove('collapsed'); resize(); }
+    },
+  });
+} catch (e) {
+  console.warn('교통 데이터(data/transit.json)를 불러오지 못했습니다', e);
+  document.querySelector('.tab[data-tab="transit"]')?.remove();
+}
+
 renderer.setAnimationLoop(now => {
   stepFlight(now);
+  transit?.update(now, controls, !!flight);
   controls.update();
   renderer.render(scene, camera);
   updateLabels();

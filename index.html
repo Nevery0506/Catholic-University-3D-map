@@ -26,10 +26,10 @@
       </a>
       <ul class="nav">
         <li><a href="#"><span class="ico"><svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>홈</a></li>
-        <li><a href="#" class="active"><span class="ico"><svg viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg></span>캠퍼스</a></li>
+        <li><a href="#" data-nav="buildings" class="active"><span class="ico"><svg viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg></span>캠퍼스</a></li>
         <li><a href="#"><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 20V9l8-5 8 5v11zM9 20v-6h6v6"/></svg></span>건물 안내</a></li>
-        <li><a href="#"><span class="ico"><svg viewBox="0 0 24 24"><path d="M6 3v8a3 3 0 0 0 6 0V3M9 3v18M17 3c-2 0-3 2-3 5s1 4 3 4v9"/></svg></span>편의시설</a></li>
-        <li><a href="#"><span class="ico"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M8 21l1-4M16 21l-1-4"/><circle cx="9" cy="14" r=".5"/><circle cx="15" cy="14" r=".5"/></svg></span>교통·셔틀</a></li>
+        <li><a href="#" data-nav="places"><span class="ico"><svg viewBox="0 0 24 24"><path d="M6 3v8a3 3 0 0 0 6 0V3M9 3v18M17 3c-2 0-3 2-3 5s1 4 3 4v9"/></svg></span>편의시설</a></li>
+        <li><a href="#" data-nav="transit"><span class="ico"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M8 21l1-4M16 21l-1-4"/><circle cx="9" cy="14" r=".5"/><circle cx="15" cy="14" r=".5"/></svg></span>교통·셔틀</a></li>
         <li><a href="#"><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></span>게시판</a></li>
       </ul>
       <div class="sidebar-foot">
@@ -61,7 +61,7 @@
 
       <footer class="attribution">
         <span class="chip">초안</span>
-        지도 데이터 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> &nbsp; 건물 높이 일부는 추정값입니다. &nbsp; 학교와 관계없는 비공식 서비스입니다.
+        지도·노선 데이터 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> &nbsp; 버스·열차 위치는 시뮬레이션입니다. &nbsp; 건물 높이 일부는 추정값입니다. &nbsp; 학교와 관계없는 비공식 서비스입니다.
       </footer>
 
       <!-- 우측 패널 -->
@@ -79,6 +79,7 @@
         <div class="tabs" role="tablist">
           <button class="tab on" data-tab="buildings" role="tab">건물</button>
           <button class="tab" data-tab="places" role="tab">맛집·카페</button>
+          <button class="tab" data-tab="transit" role="tab">교통</button>
         </div>
 
         <!-- 건물 목록 -->
@@ -113,6 +114,9 @@
           <div class="chips" id="chips-places"></div>
           <ul class="list" id="list-places"></ul>
         </section>
+
+        <!-- 교통 (js/transit.js 가 채움) -->
+        <section class="view hidden" id="view-transit"></section>
 
         <!-- 상세 -->
         <section class="view hidden" id="view-detail">
