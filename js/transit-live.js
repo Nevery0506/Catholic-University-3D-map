@@ -112,8 +112,10 @@ export function createLive({ base, routes, toXZ, project, trainLen, inMap }) {
       for (const item of list ?? []) place(item, now);
       // 이번 응답에 없는 차량은 제거
       for (const [id, tr] of tracks) if (tr.kind === key && tr.seen !== now) tracks.delete(id);
-      Object.assign(st, { status: 'ok', t: j.t ?? Date.now(), error: j.errors?.length ? j.errors.join(' / ') : null, count: list?.length ?? 0, source: j.source ?? null });
+      Object.assign(st, { status: 'ok', okAt: Date.now(), t: j.t ?? Date.now(), error: j.errors?.length ? j.errors.join(' / ') : null, count: list?.length ?? 0, source: j.source ?? null });
     } catch (e) {
+      // 잠깐 끊긴 경우(1분 이내)는 마지막 위치로 계속 표시 — 시뮬레이션으로 바로 바꾸면 화면이 튐
+      if (st.status === 'ok' && Date.now() - st.okAt < 60000) { st.error = String(e.message ?? e); return; }
       Object.assign(st, { status: 'error', error: String(e.message ?? e) });
       for (const [id, tr] of tracks) if (tr.kind === key) tracks.delete(id);
     }
