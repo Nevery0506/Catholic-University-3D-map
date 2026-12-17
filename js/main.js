@@ -609,8 +609,7 @@ function showTab(name) {
   $('#view-detail').classList.add('hidden');
   document.querySelectorAll('.nav a[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === name));
   transit?.setActive(name === 'transit');
-  $('#panel').classList.remove('collapsed');
-  resize();
+  openPanel();
 }
 document.querySelectorAll('.tab').forEach(t => (t.onclick = () => {
   selectedKey = null; paint(); showTab(t.dataset.tab);
@@ -755,13 +754,14 @@ function showDetail(i) {
   $('#view-places').classList.add('hidden');
   $('#view-transit').classList.add('hidden');
   $('#view-detail').classList.remove('hidden');
-  $('#panel').classList.remove('collapsed');
-  resize();
+  $('#panel').scrollTop = 0;
+  openPanel();
 }
 
 $('#btn-back').onclick = () => { selectedKey = null; paint(); showTab(tab); };
 $('#btn-panel').onclick = () => { $('#panel').classList.toggle('collapsed'); resize(); };
 $('#btn-reset').onclick = () => { selectedKey = null; paint(); showTab(tab); flyTo(VIEWS.home.pos.clone(), VIEWS.home.target.clone()); };
+$('#m-brand').onclick = e => { e.preventDefault(); $('#btn-reset').click(); if (isMobile()) setSheet('peek'); };
 $('#btn-campus').onclick = () => flyTo(VIEWS.campus.pos.clone(), VIEWS.campus.target.clone());
 function zoom(f) {
   const off = new THREE.Vector3().subVectors(camera.position, controls.target).multiplyScalar(f);
@@ -824,6 +824,93 @@ function pickCoord(ev) {
 $('#btn-pick').onclick = () => setPickMode(!pickMode);
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && pickMode) setPickMode(false); });
 
+/* ───────────────────────── 모바일 바텀 시트 ───────────────────────── */
+const mq = matchMedia('(max-width: 900px)');
+const isMobile = () => mq.matches;
+let sheet = 'peek', sheetDrag = null;
+const mapWrap = document.querySelector('.map-wrap');
+
+function sheetH(state) {
+  const panel = $('#panel'), H = mapWrap.clientHeight;
+  const tabs = panel.querySelector('.tabs');
+  const padB = parseFloat(getComputedStyle(panel).paddingBottom) || 0;
+  const peek = Math.round(tabs.offsetTop + tabs.offsetHeight + 14 + padB);
+  const full = Math.max(peek, H - 64);
+  if (state === 'peek') return peek;
+  if (state === 'full') return full;
+  return Math.min(full, Math.max(peek + 120, Math.round(H * 0.48)));
+}
+function applySheet(px) {
+  $('#panel').style.height = px + 'px';
+  mapWrap.style.setProperty('--sheet-px', px + 'px');
+  // 시트 위에 지도 버튼을 놓을 자리가 없으면(가로 화면·펼친 시트) 숨김
+  const tools = $('#map-tools');
+  mapWrap.classList.toggle('tools-off', px + 12 + tools.offsetHeight > mapWrap.clientHeight - 60);
+}
+function setSheet(state) {
+  sheet = state;
+  $('#panel').classList.toggle('sheet-peek', state === 'peek');
+  mapWrap.classList.toggle('sheet-full', state === 'full');
+  if (state !== 'full') document.activeElement?.matches?.('.search input') && document.activeElement.blur();
+  if (state === 'peek') $('#panel').scrollTop = 0;
+  resize();
+}
+// 패널 열기: 데스크톱은 접힘 해제, 모바일은 최소 상태면 반쯤 올림
+function openPanel() {
+  if (isMobile()) { if (sheet === 'peek') setSheet('half'); else resize(); }
+  else { $('#panel').classList.remove('collapsed'); resize(); }
+}
+
+// 손잡이·제목 영역을 끌어 높이 조절, 놓으면 가장 가까운 단계로
+for (const el of [$('#sheet-handle'), $('#panel .panel-head')]) {
+  el.addEventListener('pointerdown', e => {
+    if (!isMobile() || e.button > 0 || e.target.closest('button:not(.sheet-handle)')) return;
+    const h0 = $('#panel').offsetHeight;
+    sheetDrag = { id: e.pointerId, y0: e.clientY, h0, h: h0, moved: false, t: performance.now(), v: 0, el };
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', e => {
+    const d = sheetDrag;
+    if (!d || d.id !== e.pointerId) return;
+    const dy = d.y0 - e.clientY;
+    if (!d.moved && Math.abs(dy) < 6) return;
+    if (!d.moved) { d.moved = true; mapWrap.classList.add('dragging'); $('#panel').classList.remove('sheet-peek'); }
+    const h = THREE.MathUtils.clamp(d.h0 + dy, sheetH('peek'), sheetH('full'));
+    const now = performance.now();
+    d.v = 0.7 * d.v + 0.3 * ((h - d.h) / Math.max(1, now - d.t)); // px/ms, 위로 +
+    d.h = h; d.t = now;
+    applySheet(h);
+  });
+  const end = e => {
+    const d = sheetDrag;
+    if (!d || d.id !== e.pointerId) return;
+    sheetDrag = null;
+    mapWrap.classList.remove('dragging');
+    if (!d.moved) {
+      if (e.type === 'pointerup') setSheet(sheet === 'peek' ? 'half' : sheet === 'half' ? 'full' : 'half');
+      else setSheet(sheet);
+      return;
+    }
+    const states = ['peek', 'half', 'full'];
+    const target = d.h + d.v * 180; // 빠르게 튕기면 다음 단계로
+    let best = 'half', bd = Infinity;
+    for (const st of states) { const dd = Math.abs(sheetH(st) - target); if (dd < bd) { bd = dd; best = st; } }
+    setSheet(best);
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
+$('#sheet-handle').addEventListener('keydown', e => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheet(sheet === 'full' ? 'peek' : sheet === 'peek' ? 'half' : 'full'); }
+});
+// 검색창을 누르면 시트를 끝까지 올려 키보드에 가리지 않게
+for (const id of ['#search-buildings', '#search-places']) {
+  $(id).addEventListener('focus', () => { if (isMobile() && sheet !== 'full') setSheet('full'); });
+}
+// 지도를 만지면 펼친 시트를 반으로 내림
+container.addEventListener('pointerdown', () => { if (isMobile() && sheet === 'full') setSheet('half'); });
+mq.addEventListener('change', () => { if (isMobile()) setSheet('peek'); else resize(); });
+
 /* ───────────────────────── 렌더 루프 ───────────────────────── */
 // 우측 패널에 가려지지 않도록 화면 중심을 왼쪽으로 이동 (데스크톱)
 function resize() {
@@ -831,13 +918,24 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   const panel = $('#panel');
-  const pw = w > 900 && !panel.classList.contains('collapsed') ? panel.offsetWidth + 12 : 0;
-  if (pw) camera.setViewOffset(w + pw, h, pw, 0, w, h);
-  else camera.clearViewOffset();
+  if (isMobile()) {
+    // 모바일: 시트 위쪽 보이는 영역의 가운데가 화면 중심이 되도록 (상단 브랜드 영역 감안)
+    if (!sheetDrag) applySheet(sheetH(sheet));
+    const sh = Math.min(sheetH(sheet), h * 0.55), top = 56;
+    const d = Math.max(0, sh - top);
+    camera.setViewOffset(w, h + d, 0, d, w, h);
+  } else {
+    panel.style.height = '';
+    panel.classList.remove('sheet-peek');
+    $('.map-wrap').classList.remove('sheet-full');
+    const pw = !panel.classList.contains('collapsed') ? panel.offsetWidth + 12 : 0;
+    if (pw) camera.setViewOffset(w + pw, h, pw, 0, w, h);
+    else camera.clearViewOffset();
+  }
   camera.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe(container);
-resize();
+if (isMobile()) setSheet('peek'); else resize();
 
 /* ───────────────────────── 교통 (버스·전철) ───────────────────────── */
 try {
@@ -847,7 +945,7 @@ try {
     onActivate: () => {
       $('#view-detail').classList.add('hidden');
       $('#view-transit').classList.remove('hidden');
-      if ($('#panel').classList.contains('collapsed')) { $('#panel').classList.remove('collapsed'); resize(); }
+      openPanel();
     },
   });
 } catch (e) {
