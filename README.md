@@ -51,8 +51,40 @@ python3 scripts/build_osm.py
 - **차량 위치는 지금 시뮬레이션입니다.** 배차 간격·최고 속도·정차 시간(`js/transit.js` 의 `LINES`)으로
   현재 시각에 있을 법한 위치를 계산합니다. 실제 운행 정보가 아니며, 화면에도 그렇게 표시됩니다.
 - 기능: 노선 표시/숨기기, 노선 선택 시 정류장 목록과 다음 도착(가상), 차량 클릭 시 따라가기
-- 실시간으로 바꾸려면 API 키와 중계 서버가 필요합니다
-  (경기도 버스위치정보 · 서울 열린데이터광장 실시간 열차 위치). 아직 연결하지 않았습니다.
+- 실시간 연동 코드가 들어 있습니다(아래). 중계 서버 주소를 넣기 전까지는 시뮬레이션으로 표시됩니다.
+
+### 교통 실시간 연동
+흐름: 사이트 → **중계 서버**(`worker/transit-relay.js`, Cloudflare Worker) → 공공 API.
+API 키는 중계 서버에만 두고 사이트 코드에는 넣지 않습니다 (사이트 코드는 누구나 볼 수 있음).
+
+1. **인증키 발급** (둘 다 무료, 회원가입 필요)
+   - 공공데이터포털(data.go.kr): 「경기도_버스위치정보 조회」, 「경기도_버스노선 조회」 활용신청
+     → 마이페이지의 **일반 인증키(Decoding)** 사용
+   - 서울 열린데이터광장(data.seoul.go.kr): **실시간 지하철** 인증키 신청
+2. **중계 서버 배포** (Cloudflare 무료 계정)
+   ```bash
+   cd worker
+   npx wrangler login
+   npx wrangler secret put GG_BUS_KEY
+   npx wrangler secret put SEOUL_SUBWAY_KEY
+   npx wrangler deploy
+   ```
+   키는 `secret put` 실행 후 터미널에 붙여넣습니다 (채팅·파일·커밋에 넣지 마세요).
+3. 배포 후 나온 주소(예: `https://campus3d-transit.<계정>.workers.dev`)를 브라우저로 열어 확인
+   - `/health` → `{"ok":true,"bus":true,"subway":true}`
+   - `/bus`, `/subway` → 차량 목록. `errors` 에 메시지가 있으면 키·활용신청 상태 확인
+4. `js/transit-config.js` 의 `TRANSIT_RELAY_URL` 에 그 주소를 넣고 커밋
+   (커밋 전에 `index.html?relay=주소` 로 먼저 확인해 볼 수 있음)
+
+참고·제한
+- 공공 API는 "어느 정류장(역)에 도착/출발했는지"만 줍니다. 그 사이 위치는 평균 속도로 추정합니다.
+- 응답은 중계 서버가 20초(버스)/30초(열차) 동안 저장해 여러 방문자가 함께 씁니다.
+  공공데이터포털 개발계정은 일일 호출 한도가 있으니 `wrangler.toml` 의 `BUS_TTL`·`SUBWAY_TTL` 로 조절하세요.
+- 서울시 "실시간 열차 위치" 데이터셋 페이지에 서비스 종료 안내가 보여, 위치 API가 실패하면
+  역곡·소사 **도착 정보** API로 자동 대체합니다 (`SUBWAY_MODE`).
+- 응답 필드 이름은 공식 문서로 끝까지 확인하지 못했습니다. 가짜 응답으로 전체 흐름은 시험했지만,
+  실제 키로 처음 연결할 때 `/bus`·`/subway` 결과를 확인해야 합니다.
+- 실시간 연결이 실패하면 그 종류(버스/열차)만 시뮬레이션으로 표시하고 패널에 실패 이유를 보여 줍니다.
 
 노선 데이터 다시 받기:
 ```bash
@@ -75,6 +107,9 @@ python3 scripts/build_transit.py
 | `data/osm.json` | OSM에서 변환한 지도 데이터 |
 | `scripts/build_osm.py` | OSM 다운로드 + 변환 스크립트 |
 | `js/transit.js` | 교통 탭: 노선선, 3D 버스·전동차, 운행 시뮬레이션, 패널 |
+| `js/transit-live.js` | 실시간 어댑터: 중계 서버 응답 → 지도 위 위치 추정 |
+| `js/transit-config.js` | **실시간 중계 서버 주소** |
+| `worker/` | 실시간 중계 서버 (Cloudflare Worker) |
 | `data/transit.json` | OSM 노선(경로·정류장)을 변환한 데이터 |
 | `scripts/build_transit.py` | 노선 다운로드 + 변환 스크립트 |
 | `vendor/three/` | three.js r170 (MIT) |
@@ -92,4 +127,4 @@ python3 scripts/build_transit.py
 - [ ] 캠퍼스 건물 실제 층수 반영 (부천시 고시 제2022-269호 건축물 조서 등)
 - [ ] 다솔관·프란치스코관 외곽선 정밀화 (현재 공식 캠퍼스맵 기준 추정), OSM에도 등록
 - [ ] 건물 사진, 셔틀 정류장
-- [ ] 교통 탭 실시간 연동 (버스위치정보·실시간 열차 위치 API + 중계 서버)
+- [ ] 교통 탭 실시간: 인증키 발급 → 중계 서버 배포 → `js/transit-config.js` 에 주소 입력

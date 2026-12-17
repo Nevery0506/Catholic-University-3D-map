@@ -352,3 +352,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 #view-transit .dist { display: grid; gap: 6px; margin: 4px 0 10px; }
 #view-transit .dist div { display: flex; justify-content: space-between; font-size: 14px; padding: 9px 12px; background: var(--soft); border-radius: 12px; }
 #view-transit .muted { color: var(--ink-3); font-size: 12.5px; }
+.sim-note.live { color: #1d6b3a; background: #e6f6ec; }
+.sim-note.live i { background: #22a356; }
+.sim-note.wait { color: var(--ink-2); background: var(--soft); }
+.sim-note.wait i { background: var(--ink-3); }
+.sim-note.err { color: #a3321e; background: #fdecea; }
+.sim-note.err i { background: #e0452b; animation: none; }
+.sim-note small { display: block; color: inherit; opacity: .75; font-size: 11px; word-break: break-all; }
+.veh.live { box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0,0,0,.3); }

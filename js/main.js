@@ -842,7 +842,7 @@ resize();
 /* ───────────────────────── 교통 (버스·전철) ───────────────────────── */
 try {
   transit = await createTransit({
-    scene, camera, container, layer: labelLayer, view: $('#view-transit'), extent: data.meta.extent,
+    scene, camera, container, layer: labelLayer, view: $('#view-transit'), extent: data.meta.extent, toXZ,
     onFly: (pos, target, ms) => flyTo(pos, target, ms),
     onActivate: () => {
       $('#view-detail').classList.add('hidden');

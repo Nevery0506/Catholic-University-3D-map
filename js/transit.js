@@ -1,7 +1,9 @@
 // 교통 탭: 버스·전철 노선 표시 + 3D 차량 운행
-// 차량 위치는 지금은 "시뮬레이션"(배차 간격·속도로 계산한 가상 위치)입니다.
-// 실시간 위치는 js/transit-live.js 의 어댑터를 연결하면 바뀝니다 (README 참고).
+// 중계 서버 주소(js/transit-config.js)가 없으면 "시뮬레이션"(배차 간격·속도로 계산한 가상 위치),
+// 있으면 실시간 위치(js/transit-live.js). 실시간 연결이 실패한 종류는 시뮬레이션으로 대신 표시.
 import * as THREE from 'three';
+import { createLive } from './transit-live.js';
+import { TRANSIT_RELAY_URL } from './transit-config.js';
 
 // 노선별 표시·운행 설정. headway: 배차 간격(초), vmax: 최고 속도(m/s), dwell: 정차 시간(초)
 export const LINES = {
@@ -23,6 +25,7 @@ const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const hash = s => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0) / 4294967296; };
 const lineKey = r => (r.kind === 'bus' ? r.ref : r.kind);
 const fmtMin = s => (s < 45 ? '곧 도착' : s < 90 ? '1분' : `${Math.round(s / 60)}분`);
+const approxMin = s => (s < 45 ? '' : '약 ') + fmtMin(s);
 
 /* ───────── 경로 계산 ───────── */
 function makePath(pts) {
@@ -40,6 +43,19 @@ function pointAt(P, s, out) {
   out.x = a[0] + (b[0] - a[0]) * t; out.z = a[1] + (b[1] - a[1]) * t;
   out.dx = (b[0] - a[0]) / L; out.dz = (b[1] - a[1]) / L;
   return out;
+}
+
+// 점 (x,z) 를 경로에 투영: 경로상 거리 d, 떨어진 거리 off
+function project(P, x, z) {
+  let best = { d: 0, off: Infinity };
+  for (let i = 1; i < P.pts.length; i++) {
+    const [ax, az] = P.pts[i - 1], [bx, bz] = P.pts[i];
+    const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
+    const off = Math.hypot(x - ax - t * dx, z - az - t * dz);
+    if (off < best.off) best = { d: P.cum[i - 1] + t * Math.sqrt(L2), off };
+  }
+  return best;
 }
 
 // 정류장마다 가감속·정차하며 달리는 운행 곡선 (0.5초 간격 표본)
@@ -95,7 +111,7 @@ function offsetPts(pts, d) {
   });
 }
 
-export async function createTransit({ scene, camera, container, layer, view, extent, onFly, onActivate }) {
+export async function createTransit({ scene, camera, container, layer, view, extent, toXZ, onFly, onActivate }) {
   const data = await fetch('data/transit.json').then(r => r.json());
   const [[MIN_X, MIN_Z], [MAX_X, MAX_Z]] = extent;
   const inMap = (x, z, pad = 0) => x > MIN_X - pad && x < MAX_X + pad && z > MIN_Z - pad && z < MAX_Z + pad;
@@ -117,6 +133,11 @@ export async function createTransit({ scene, camera, container, layer, view, ext
     const phase = hash(r.id) * L.headway;
     return { ...r, key: lineKey(r), L, P, prof, stopDs, phase, isBus };
   });
+  // 실시간: ?relay=주소 로 임시 지정 가능 (테스트용), 없으면 js/transit-config.js
+  const relay = new URLSearchParams(location.search).get('relay') || TRANSIT_RELAY_URL;
+  const live = relay ? createLive({ base: relay, routes, toXZ, project, trainLen: TRAIN_LEN }) : null;
+  const liveOk = kind => live?.state[kind].status === 'ok';
+  const liveWait = kind => live?.state[kind].status === 'wait';
   const groups = ORDER.map(key => ({ key, L: LINES[key], dirs: routes.filter(r => r.key === key) })).filter(g => g.dirs.length);
 
   /* 노선선 */
@@ -189,20 +210,35 @@ export async function createTransit({ scene, camera, container, layer, view, ext
 
   const tmp = {}, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
 
+  // 이번 프레임 차량 목록: 종류(버스/열차)별로 실시간이 되면 실시간, 아니면 시뮬레이션
+  let lastMs = performance.now();
+  function collect() {
+    const nowMs = performance.now(), dt = Math.min(0.5, (nowMs - lastMs) / 1000);
+    lastMs = nowMs;
+    const now = clock(), out = [];
+    const liveList = live ? live.vehicles(nowMs, dt) : [];
+    for (const kind of ['bus', 'rail']) {
+      if (liveOk(kind)) { for (const t of liveList) if (t.kind === kind) out.push({ id: t.id, r: t.r, s: t.s, live: t }); continue; }
+      if (liveWait(kind)) continue;   // 첫 응답 기다리는 중
+      for (const r of routes) if (r.isBus === (kind === 'bus'))
+        for (const { n, age } of tripsOf(r, now)) out.push({ id: `${r.id}:${n}`, r, n, age, s: sAt(r.prof, age) });
+    }
+    return out;
+  }
+
   function simulate() {
-    const now = clock();
     vehicles = [];
     let nb = 0, nc = 0;
     instOwner.bus.length = 0; instOwner.car.length = 0;
-    for (const r of routes) {
+    for (const v of collect()) {
+      const { r, s } = v;
       const hidden = hiddenLines.has(r.key);
-      for (const { n, age } of tripsOf(r, now)) {
-        const s = sAt(r.prof, age);
-        const id = `${r.id}:${n}`;
+      {
         // 다음 정류장
-        let k = r.stopDs.findIndex(d => d > s + 0.5);
-        const atStop = r.stopDs.some(d => Math.abs(d - s) < 0.8);
-        const v = { id, r, n, s, age, next: k < 0 ? null : r.stops[k], atStop };
+        const k = r.stopDs.findIndex(d => d > s + 0.5);
+        const near = r.stopDs.some(d => Math.abs(d - s) < (v.live ? 3 : 0.8));
+        v.atStop = near && (!v.live || v.live.speed === 0 || v.live.meta.state === 1 || v.live.meta.status === '1');
+        v.next = k < 0 ? null : r.stops[k];
         pointAt(r.P, Math.min(s, r.P.len), tmp);
         v.x = tmp.x; v.z = tmp.z;
         if (r.isBus) {
@@ -252,8 +288,9 @@ export async function createTransit({ scene, camera, container, layer, view, ext
       el.style.setProperty('--c', v.r.L.color);
       el.innerHTML = v.r.isBus
         ? `<b>${esc(v.r.ref)}</b>`
-        : `<b>${v.r.kind === 'express' ? '급행' : '완행'}</b>${esc(v.r.to)}`;
-      el.title = `${v.r.L.label} ${v.r.L.type} · ${v.r.to} 방면`;
+        : `<b>${v.r.kind === 'express' ? '급행' : '완행'}</b>${esc(v.live?.meta.dest || v.r.to)}`;
+      el.title = `${v.r.L.label} ${v.r.L.type} · ${v.live?.meta.dest ? v.live.meta.dest + '행' : v.r.to + ' 방면'}${v.live ? ' (실시간)' : ' (시뮬레이션)'}`;
+      if (v.live) el.classList.add('live');
       el.onclick = () => follow(v.id);
       vehLayer.appendChild(el);
       labelPool.set(v.id, el);
@@ -324,6 +361,12 @@ export async function createTransit({ scene, camera, container, layer, view, ext
 
   /* 다음 도착 (정류장 j 기준) */
   function arrivals(r, j, now, count = 2) {
+    if (liveOk(r.isBus ? 'bus' : 'rail')) {
+      // 실시간: 이 정류장 앞쪽에 있는 차량의 남은 거리 ÷ 평균 속도 (추정)
+      const speed = r.isBus ? 5 : 14;
+      return vehicles.filter(v => v.r === r && v.s < r.stopDs[j] - 0.5)
+        .map(v => (r.stopDs[j] - v.s) / speed).sort((a, b) => a - b).slice(0, count);
+    }
     const t = r.prof.stopTimes[j];
     if (t == null) return [];
     const out = [];
@@ -349,6 +392,19 @@ export async function createTransit({ scene, camera, container, layer, view, ext
     else if (t.dataset.dir) { focusDir = +t.dataset.dir; renderLine(); }
     else if (t.dataset.line) openLine(t.dataset.line);
   });
+  const hhmmss = t => new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const KIND_KO = { bus: '버스', rail: '1호선' };
+  // 데이터 출처 안내 (시뮬레이션 / 실시간 / 연결 실패)
+  function noteHtml(kinds = ['bus', 'rail']) {
+    if (!live) return '<p class="sim-note"><i></i>시뮬레이션 · 배차 간격으로 계산한 가상 위치입니다. 실제 운행 정보가 아닙니다.</p>';
+    return kinds.map(k => {
+      const st = live.state[k];
+      if (st.status === 'ok') return `<p class="sim-note live"><i></i>${KIND_KO[k]} 실시간 · ${hhmmss(st.t)} 수신 · 정류장${k === 'rail' ? '(역)' : ''} 도착·출발 정보로 위치 추정${st.source === 'arrival' ? ' (도착 정보 기반)' : ''}</p>`;
+      if (st.status === 'wait') return `<p class="sim-note wait"><i></i>${KIND_KO[k]} 실시간 정보를 불러오는 중…</p>`;
+      return `<p class="sim-note err" title="${esc(st.error)}"><i></i>${KIND_KO[k]} 실시간 연결 실패 → 시뮬레이션 표시 <small>${esc(String(st.error).slice(0, 80))}</small></p>`;
+    }).join('');
+  }
+  const isLive = r => liveOk(r.isBus ? 'bus' : 'rail');
   const running = key => vehicles.filter(v => v.r.key === key).length;
   const ends = g => {
     const d = g.dirs[0];
@@ -360,7 +416,7 @@ export async function createTransit({ scene, camera, container, layer, view, ext
   function renderList() {
     setHtml(`
       <div class="list-head"><h2>학교 주변 교통</h2><span class="count">${clockText()}</span></div>
-      <p class="sim-note"><i></i>시뮬레이션 · 배차 간격으로 계산한 가상 위치입니다. 실제 운행 정보가 아닙니다.</p>
+      ${noteHtml()}
       <ul class="list routes">
         ${groups.map(g => `
           <li data-line="${g.key}" class="${hiddenLines.has(g.key) ? 'off' : ''}">
@@ -405,15 +461,15 @@ export async function createTransit({ scene, camera, container, layer, view, ext
         <span class="node"></span>
         ${here.map(v => `<button class="vmark" data-follow="${v.id}" title="따라가기">${r.isBus ? '🚌' : '🚆'}</button>`).join('')}
         <span class="name">${esc(r.isBus ? s.n : s.n + '역')}</span>
-        <span class="eta">${arr.map(fmtMin).join(' · ')}</span>
+        <span class="eta">${arr.map(a => (isLive(r) ? approxMin(a) : fmtMin(a))).join(' · ')}</span>
       </li>`;
     }).join('');
     setHtml(`
       <button class="back" data-back="list">‹ 노선 목록</button>
       <div class="line-head">${badge(g.L)}<div><h3>${g.L.kind === 'rail' ? `1호선 ${g.L.type}` : `${esc(g.L.label)}번`}</h3>
-        <p class="catline">${g.L.type} · 배차 약 ${Math.round(g.L.headway / 60)}분 (시뮬레이션 값)</p></div></div>
+        <p class="catline">${g.L.type}${isLive(r) ? '' : ` · 배차 약 ${Math.round(g.L.headway / 60)}분 (시뮬레이션 값)`}</p></div></div>
       <div class="seg dirs">${g.dirs.map((d, i) => `<button class="${i === focusDir ? 'on' : ''}" data-dir="${i}">${esc(d.to)} 방면</button>`).join('')}</div>
-      <p class="sim-note"><i></i>시뮬레이션 · 도착 시간은 가상 값입니다${r.isBus ? '' : ' · 지도 범위 안의 역만 표시'}</p>
+      ${isLive(r) ? noteHtml([r.isBus ? 'bus' : 'rail']) + '<p class="muted">도착 시간은 남은 거리로 계산한 추정값입니다.</p>' : live ? noteHtml([r.isBus ? 'bus' : 'rail']) : '<p class="sim-note"><i></i>시뮬레이션 · 도착 시간은 가상 값입니다</p>'}
       <ol class="stops" style="--c:${g.L.color}">${rows}</ol>
       ${r.isBus && r.len < 4000 ? '' : '<p class="muted">지도 범위 밖 구간은 생략했습니다.</p>'}`);
   }
@@ -422,6 +478,7 @@ export async function createTransit({ scene, camera, container, layer, view, ext
     const v = vehicles.find(v => v.id === followId);
     if (!v) { followId = null; return focusLine ? renderLine() : renderList(); }
     const r = v.r, L = r.L;
+    if (v.live) return renderLiveVehicle(v);
     const speed = Math.round(((sAt(r.prof, v.age + 1) - sAt(r.prof, v.age)) * 3.6));
     const j = v.next ? r.stops.indexOf(v.next) : -1;
     const eta = j >= 0 && r.prof.stopTimes[j] != null ? r.prof.stopTimes[j] - v.age : null;
@@ -441,6 +498,36 @@ export async function createTransit({ scene, camera, container, layer, view, ext
         ${r.isBus ? '' : `<div><span>편성</span><b>${L.cars}량</b></div>`}
       </div>
       <p class="muted">지도에서 이 차량을 따라갑니다. 지도를 드래그하면 따라가기를 멈춥니다.</p>`);
+  }
+
+  const STATE_KO = { 0: '교차로 통과', 1: '정류소 도착', 2: '정류소 출발' };
+  const TRAIN_KO = { 0: '진입', 1: '도착', 2: '출발', 3: '전역 출발' };
+  const CROWD_KO = { 1: '여유', 2: '보통', 3: '혼잡', 4: '매우 혼잡' };
+  function renderLiveVehicle(v) {
+    const r = v.r, L = r.L, m = v.live.meta;
+    const st = live.state[r.isBus ? 'bus' : 'rail'];
+    const eta = v.next ? (r.stopDs[r.stops.indexOf(v.next)] - v.s) / (r.isBus ? 5 : 14) : null;
+    const rows = r.isBus ? [
+      ['차량 번호', m.plate ?? '—'],
+      ['최근 상태', `${m.cur?.n ?? '지도 밖 정류장'} ${STATE_KO[m.state] ?? ''}`],
+      ['다음 정류장', v.next ? `${v.next.n}${eta != null ? ` · ${approxMin(eta)}` : ''}` : (m.next?.n ?? '—')],
+      ...(CROWD_KO[m.crowded] ? [['혼잡도', CROWD_KO[m.crowded]]] : []),
+      ...(m.seats >= 0 && m.seats != null ? [['빈자리', m.seats + '석']] : []),
+      ...(m.low ? [['차종', '저상버스']] : []),
+    ] : [
+      ['열차 번호', m.no],
+      ['행선지', m.dest ? m.dest + '행' : '—'],
+      ['최근 상태', `${m.st}역 ${TRAIN_KO[m.status] ?? ''}`],
+      ['다음 역', v.next ? `${v.next.n}역${eta != null && !v.atStop ? ` · ${approxMin(eta)}` : ''}` : '지도 범위 밖'],
+      ['편성', L.cars + '량'],
+    ];
+    setHtml(`
+      <button class="back" data-back="${focusLine ? 'line' : 'list'}">‹ ${focusLine ? '노선' : '노선 목록'}</button>
+      <div class="line-head">${badge(L)}<div><h3>${r.isBus ? `${esc(r.ref)}번 ${L.type}` : `1호선 ${L.type}`}</h3>
+        <p class="catline">${esc(r.to)} 방면</p></div></div>
+      <p class="sim-note live"><i></i>실시간 · ${hhmmss(st.t)} 수신</p>
+      <div class="dist">${rows.map(([k, val]) => `<div><span>${k}</span><b>${esc(val)}</b></div>`).join('')}</div>
+      <p class="muted">공공 API 는 정류장(역) 도착·출발만 알려 주므로, 그 사이 위치는 추정입니다. 지도를 드래그하면 따라가기를 멈춥니다.</p>`);
   }
 
   function follow(id) {
@@ -495,8 +582,8 @@ export async function createTransit({ scene, camera, container, layer, view, ext
     group.visible = on;
     vehLayer.classList.toggle('hidden', !on);
     stopLayer.classList.toggle('hidden', !on);
-    if (on) { focusLine = null; followId = null; paintLines(); simulate(); renderList(); }
-    else { followId = null; for (const el of labelPool.values()) el.remove(); labelPool.clear(); }
+    if (on) { live?.start(); focusLine = null; followId = null; paintLines(); simulate(); renderList(); }
+    else { live?.stop(); followId = null; for (const el of labelPool.values()) el.remove(); labelPool.clear(); }
   }
   const stopFollow = () => { if (followId) { followId = null; focusLine ? renderLine() : renderList(); } };
 
