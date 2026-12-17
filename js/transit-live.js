@@ -82,15 +82,21 @@ export function createLive({ base, routes, toXZ, project, trainLen, inMap }) {
     if (cur) {
       const span = next ? next.d - cur.d : 200;
       target = b.state === 1 ? cur.d : b.state === 2 ? cur.d + 12 : cur.d + span * 0.4;
-      cap = next ? next.d - 6 : r.P.len;
+      cap = b.state === 1 ? cur.d : next ? next.d - 6 : r.P.len;   // 도착 상태면 출발 정보가 올 때까지 정류장에 정차
     } else { target = next.d - 150; cap = next.d - 6; }   // 지도 밖에서 들어오는 중
     track(`bus:${b.plate ?? b.ref + b.seq}`, r, target, Math.max(target, cap), 'bus', b, now);
   }
 
   function track(id, r, target, cap, kind, meta, now) {
     const old = tracks.get(id);
-    const s = old && old.r === r && Math.abs(old.s - target) < 400 ? old.s : target;
-    tracks.set(id, { id, r, s, target, cap, at: now, kind, meta, seen: now });
+    if (old && old.r === r) {
+      // 상태가 그대로면(같은 정류장·같은 도착/출발) 추정 이동을 이어감 — 시계를 다시 맞추면 뒤로 튐
+      if (Math.abs(old.target - target) < 1 && Math.abs(old.cap - cap) < 1) { Object.assign(old, { meta, seen: now }); return; }
+      // 새 정보가 추정 위치보다 약간 뒤면 뒤로 돌리지 않고 그 자리에서 기다리게 함
+      tracks.set(id, { id, r, s: old.s, target, cap, at: now, kind, meta, seen: now });
+      return;
+    }
+    tracks.set(id, { id, r, s: target, target, cap, at: now, kind, meta, seen: now });
   }
 
   async function poll(path, key, place) {
@@ -99,6 +105,8 @@ export function createLive({ base, routes, toXZ, project, trainLen, inMap }) {
       const res = await fetch(base + path, { cache: 'no-store' });
       const j = await res.json();
       if (!res.ok || j.ok === false) throw new Error(j.error ?? j.errors?.join(' / ') ?? `HTTP ${res.status}`);
+      // 중계 서버가 저장해 둔 같은 응답이면 다시 적용하지 않음
+      if (j.t && j.t === st.t && st.status === 'ok') return;
       const now = performance.now();
       const list = key === 'bus' ? j.buses : j.trains;
       for (const item of list ?? []) place(item, now);
@@ -125,9 +133,12 @@ export function createLive({ base, routes, toXZ, project, trainLen, inMap }) {
       const out = [];
       for (const tr of tracks.values()) {
         const desired = Math.min(tr.cap, tr.target + SPEED[tr.kind] * (nowMs - tr.at) / 1000);
-        if (Math.abs(desired - tr.s) > 400) tr.s = desired;
-        else tr.s += (desired - tr.s) * Math.min(1, dt * 1.5);
-        tr.speed = tr.s < tr.cap - 1 ? SPEED[tr.kind] : 0;
+        const gap = desired - tr.s;
+        let moved = 0;
+        if (Math.abs(gap) > 300) tr.s = desired;                        // 크게 어긋나면 바로 맞춤
+        else if (gap > 0) { moved = Math.min(gap, Math.max(gap * dt * 1.5, SPEED[tr.kind] * dt)); tr.s += moved; }
+        // gap < 0: 추정이 앞서 나간 경우 → 뒤로 가지 않고 실제 정보가 따라올 때까지 정지
+        tr.speed = moved > 0 ? SPEED[tr.kind] : 0;
         out.push(tr);
       }
       return out;
