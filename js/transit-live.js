@@ -7,7 +7,7 @@ const RAIL_COORDS = { 오류동: [37.4945, 126.8452], 온수: [37.4923, 126.8233
 const POLL_MS = 15000;
 const SPEED = { bus: 5, rail: 14 };          // 추정 이동 속도(m/s, 정차 포함 평균)
 
-export function createLive({ base, routes, toXZ, project, trainLen }) {
+export function createLive({ base, routes, toXZ, project, trainLen, inMap }) {
   base = base.replace(/\/+$/, '');
   const state = {
     bus: { status: 'wait', t: 0, error: null, count: 0 },
@@ -69,13 +69,14 @@ export function createLive({ base, routes, toXZ, project, trainLen }) {
     };
     for (const r of cands) {
       const cur = proj(r, b.cur), next = proj(r, b.next), prev = proj(r, b.prev);
-      // 진행 방향이 맞는지(앞뒤 정류장 순서)로 방향을 고름
-      const fits = (next && cur && next.d > cur.d) || (prev && cur && prev.d < cur.d);
-      const wrong = (next && cur && next.d <= cur.d) || (prev && cur && prev.d >= cur.d);
-      const score = (cur ? 0 : 50) + (fits ? 0 : 20) + (wrong ? 100 : 0) + (cur?.off ?? next?.off ?? 99);
-      if ((cur || next) && (!best || score < best.score)) best = { r, cur, next, score };
+      if (!cur && !next) continue;
+      // 앞뒤 정류장으로 방향 판단: 다음 정류장이 이 방향 노선 위, 더 앞에 있어야 함 (기점·종점이 같은 정류장일 때 중요)
+      // 지도 안에 있는 이웃 정류장이 이 노선에 없거나 순서가 반대면 감점. 다음 정류장 쪽을 더 무겁게
+      const bad = (p, q, ahead) => p && p.lat != null && inMap(...toXZ(p.lat, p.lng)) && !(q && cur && (ahead ? q.d > cur.d : q.d < cur.d));
+      const score = (cur ? 0 : 50) + (bad(b.next, next, true) ? 40 : 0) + (bad(b.prev, prev, false) ? 15 : 0) + (cur?.off ?? next?.off ?? 99) / 10;
+      if (!best || score < best.score) best = { r, cur, next, score };
     }
-    if (!best || best.score >= 100) return;
+    if (!best || best.score >= 90) return;
     const { r, cur, next } = best;
     let target, cap;
     if (cur) {

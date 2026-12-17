@@ -135,7 +135,7 @@ export async function createTransit({ scene, camera, container, layer, view, ext
   });
   // 실시간: ?relay=주소 로 임시 지정 가능 (테스트용), 없으면 js/transit-config.js
   const relay = new URLSearchParams(location.search).get('relay') || TRANSIT_RELAY_URL;
-  const live = relay ? createLive({ base: relay, routes, toXZ, project, trainLen: TRAIN_LEN }) : null;
+  const live = relay ? createLive({ base: relay, routes, toXZ, project, trainLen: TRAIN_LEN, inMap: (x, z) => inMap(x, z) }) : null;
   const liveOk = kind => live?.state[kind].status === 'ok';
   const liveWait = kind => live?.state[kind].status === 'wait';
   const groups = ORDER.map(key => ({ key, L: LINES[key], dirs: routes.filter(r => r.key === key) })).filter(g => g.dirs.length);
