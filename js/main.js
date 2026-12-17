@@ -5,7 +5,7 @@ import { BUILDING_CATEGORIES, CAMPUS_OVERRIDES, EXTRA_BUILDINGS, LANDMARKS, PLAC
 import { MY_PLACES } from './places.js';
 import { createTransit } from './transit.js';
 
-const data = await fetch('data/osm.json').then(r => r.json());
+const [data, cukmap] = await Promise.all(['data/osm.json', 'data/cukmap-buildings.json'].map(u => fetch(u).then(r => r.json())));
 let transit = null;   // 교통 탭 (아래에서 생성)
 // 좌표: 미터, x = 동쪽(+), z = 남쪽(+), 원점 = 성심교정 중심
 const [[MIN_X, MIN_Z], [MAX_X, MAX_Z]] = data.meta.extent;
@@ -229,37 +229,54 @@ const campusBuildings = [];   // 선택 가능한 캠퍼스 건물
 const cityGeos = [];
 const allBuildingBoxes = [];
 
-// OSM 에 없는 건물(js/data.js EXTRA_BUILDINGS)을 같은 형식으로 추가
-const extraBuildings = EXTRA_BUILDINGS.map(e => ({
-  id: 'x:' + e.id, c: 1, extra: e, h: (e.floors ?? e.estFloors ?? 4) * 3.6 + 1, lv: e.floors,
-  p: e.poly.map(([lat, lng]) => toXZ(lat, lng)),
-  hole: e.hole?.map(([lat, lng]) => toXZ(lat, lng)),
-}));
-// 직접 그린 건물 자리에 있는 OSM 건물은 제외
-const replaced = b => extraBuildings.some(e => insidePolygon(...centroid(b.p), e.p));
+// 캠퍼스 건물: cukmap 데이터 (덩어리별 바닥·지붕 높이), cukmap 에도 없는 건물은 js/data.js EXTRA_BUILDINGS
+const cukBuildings = cukmap.buildings.map(c => ({ id: c.id, c: 1, cuk: c, p: c.outline, h: c.h, parts: c.parts }));
+const extraBuildings = EXTRA_BUILDINGS.map(e => {
+  const p = e.poly.map(([lat, lng]) => toXZ(lat, lng));
+  return { id: 'x:' + e.id, c: 1, extra: e, p, h: (e.floors ?? 4) * 3.6 + 1, lv: e.floors, parts: [{ poly: p, holes: [], base: 0, top: (e.floors ?? 4) * 3.6 + 1 }] };
+});
+// cukmap·직접 그린 건물 자리에 있는 OSM 건물은 제외
+const ownShapes = [...cukBuildings.flatMap(b => [b.p, ...b.parts.map(q => q.poly)]), ...extraBuildings.map(b => b.p)];
+const ownCenters = ownShapes.map(centroid);
+const replaced = b => {
+  const [x, z] = centroid(b.p);
+  return ownShapes.some(q => insidePolygon(x, z, q)) || (b.c && (ownCenters.some(([cx, cz]) => insidePolygon(cx, cz, b.p)) || ownShapes.some(q => q.some(([qx, qz]) => insidePolygon(qx, qz, b.p)))));
+};
 
-for (const b of [...data.buildings.filter(b => !replaced(b)), ...extraBuildings]) {
-  // 층수를 아는 캠퍼스 건물은 그 층수로 높이를 다시 잡음 (floors: 확인된 층수, estFloors: 공식 지도 그림 기준 추정)
-  const fl = b.c && (CAMPUS_OVERRIDES[b.id]?.floors ?? CAMPUS_OVERRIDES[b.id]?.estFloors);
-  if (fl) b.h = fl * 3.6 + 1;
-  const shape = shapeOf(b.p);
-  if (b.hole) shape.holes.push(new THREE.Path(b.hole.map(([x, z]) => new THREE.Vector2(x, -z))));
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: b.h, bevelEnabled: false });
-  geo.rotateX(-Math.PI / 2);
+function partGeo(poly, holes, base, top) {
+  const shape = shapeOf(poly);
+  for (const h of holes ?? []) shape.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, -z))));
+  const g = new THREE.ExtrudeGeometry(shape, { depth: top - base, bevelEnabled: false });
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, base, 0);
+  return g.index ? g.toNonIndexed() : g;
+}
+const WHITE = new THREE.Color(C.campusBuilding);
+
+for (const b of [...data.buildings.filter(b => !replaced(b)).map(b => ({ ...b, parts: null })), ...cukBuildings, ...extraBuildings]) {
+  const geo = b.parts
+    ? mergeGeometries(b.parts.map(q => partGeo(q.poly, q.holes, q.base, q.top)))
+    : partGeo(b.p, null, 0, b.h);
   allBuildingBoxes.push({ bb: bboxOf(b.p), p: b.p });
 
   const ov = b.extra ?? CAMPUS_OVERRIDES[b.id];
-  if (b.c && (ov || b.n)) {
-    const mat = new THREE.MeshStandardMaterial({ color: C.campusBuilding, roughness: 0.85 });
+  if (b.c && (ov || b.n || b.cuk)) {
+    // 흰 건물에 실제 벽 색을 살짝 입힘 (cukmap 의 덩어리별 벽 색 중 가장 큰 덩어리 기준)
+    const wall = b.parts?.reduce((m, q) => (q.top - q.base > (m?.top - m?.base || 0) ? q : m), null)?.wall;
+    const base = WHITE.clone();
+    if (wall) base.lerp(new THREE.Color(wall), 0.22);
+    const mat = new THREE.MeshStandardMaterial({ color: base, roughness: 0.85 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: 0xa5a6a1, transparent: true, opacity: 0.6 })));
     scene.add(mesh);
     const [cx, cz] = centroid(b.p);
+    const cuk = b.cuk;
     const item = {
       key: 'b:' + b.id, type: 'building', osmId: b.id,
-      name: ov?.name ?? b.n, alt: ov?.alt, ref: ov?.ref ?? b.ref, cat: ov?.cat ?? 'academic', desc: ov?.desc,
-      facilities: ov?.facilities ?? [], levels: ov?.floors ?? b.lv, h: b.h, x: cx, z: cz, mesh, estimated: !!b.extra,
+      name: ov?.name ?? cuk?.name ?? b.n, alt: ov?.alt, ref: ov?.ref ?? cuk?.code ?? b.ref, cat: ov?.cat ?? 'academic', desc: ov?.desc,
+      facilities: ov?.facilities ?? [], levels: cuk?.floors ?? ov?.floors ?? b.lv, below: cuk?.basementFloors,
+      cuk, h: b.h, x: cx, z: cz, mesh, base, estimated: !!b.extra,
     };
     mesh.userData.item = item;
     campusBuildings.push(item);
@@ -536,7 +553,7 @@ let hovered = null;
 
 function paint() {
   for (const b of campusBuildings)
-    b.mesh.material.color.setHex(b.key === selectedKey ? C.active : b === hovered ? C.hover : C.campusBuilding);
+    b.key === selectedKey ? b.mesh.material.color.setHex(C.active) : b === hovered ? b.mesh.material.color.setHex(C.hover) : b.mesh.material.color.copy(b.base);
   document.querySelectorAll('.list li[data-key]').forEach(li => li.classList.toggle('active', li.dataset.key === selectedKey));
 }
 function setHover(i) { if (i !== hovered) { hovered = i; paint(); } }
@@ -712,14 +729,14 @@ function showDetail(i) {
       ${i.alt ? `<p class="catline">${i.alt}</p>` : ''}
       <div class="meta">
         <span class="tag" style="background:${cat.color}1a;color:${cat.color}">${cat.label}</span>
-        ${i.levels ? `<span class="tag">지상 ${i.levels}층</span>` : ''}
+        ${i.levels ? `<span class="tag">지상 ${i.levels}층${i.below ? ` · 지하 ${i.below}층` : ''}</span>` : ''}
         ${i.estimated ? '<span class="tag">위치 추정</span>' : ''}
       </div>
       ${i.desc ? `<p>${i.desc}</p>` : ''}
       <div class="menu"><b>시설</b>${i.facilities.length
         ? `<ul>${i.facilities.map(f => `<li>${f}</li>`).join('')}</ul>`
         : '<p class="muted">등록된 시설 정보가 없습니다.</p>'}</div>
-      <p class="source">건물 이름·동 코드: 학교 공식 캠퍼스맵 · 시설: 제31대 총학생회 「가대Map.zip」</p>`;
+      <p class="source">${i.cuk ? '건물 모양·층수: <a href="https://cukmap.com" target="_blank" rel="noopener">cukmap</a> (국토지리정보원 수치지도 · 학교 공개 평면도 · 건축물대장) · ' : ''}건물 이름·동 코드: 학교 공식 캠퍼스맵 · 시설: 제31대 총학생회 「가대Map.zip」</p>`;
   } else if (i.type === 'place') {
     const cat = PLACE_CATEGORIES[i.cat];
     const q = encodeURIComponent(i.name + ' 부천');
