@@ -179,7 +179,7 @@ async function subwayArrival(env) {
 
 async function getSubway(env) {
   if (!env.SEOUL_SUBWAY_KEY) return { ok: false, error: 'SEOUL_SUBWAY_KEY 가 설정되지 않았습니다' };
-  return cached('subway', num(env.SUBWAY_TTL) ?? 30, async () => {
+  return cached('subway', num(env.SUBWAY_TTL) ?? 90, async () => {
     const mode = env.SUBWAY_MODE ?? 'auto';
     const errors = [];
     if (mode !== 'arrival') {
