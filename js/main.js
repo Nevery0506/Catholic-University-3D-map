@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/MapControls.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
-import { BUILDING_CATEGORIES, CAMPUS_OVERRIDES, EXTRA_BUILDINGS, LANDMARKS, PLACE_CATEGORIES, PLACE_NOTES } from './data.js';
+import { BUILDING_CATEGORIES, CAMPUS_OVERRIDES, EXTRA_BUILDINGS, INDOOR, LANDMARKS, PLACE_CATEGORIES, PLACE_NOTES } from './data.js';
 import { MY_PLACES } from './places.js';
 import { createTransit } from './transit.js';
 
@@ -733,6 +733,7 @@ function showDetail(i) {
         ${i.estimated ? '<span class="tag">위치 추정</span>' : ''}
       </div>
       ${i.desc ? `<p>${i.desc}</p>` : ''}
+      ${INDOOR.has(i.cuk?.id) ? `<button class="indoor-btn" data-indoor="${i.cuk.id}"><svg viewBox="0 0 24 24"><path d="M3 3h18v18H3zM3 10h8v11M11 3v4M15 10h6M15 10v5"/></svg><span><b>실내 배치도 보기</b><small>층별 강의실·시설 위치 · cukmap 제공</small></span></button>` : ''}
       <div class="menu"><b>시설</b>${i.facilities.length
         ? `<ul>${i.facilities.map(f => `<li>${f}</li>`).join('')}</ul>`
         : '<p class="muted">등록된 시설 정보가 없습니다.</p>'}</div>
@@ -779,6 +780,25 @@ function showDetail(i) {
 }
 
 $('#btn-back').onclick = () => { selectedKey = null; paint(); showTab(tab); };
+
+/* ───────────────────────── 실내 배치도 (cukmap 지도 부품) ───────────────────────── */
+// 실내 도면은 cukmap 이 직접 제공하는 지도 부품(iframe)으로만 보여 줌 — 도면 데이터는 이 사이트에 복사하지 않음
+const INDOOR_URL = 'https://cukmap.com/embed/';
+function openIndoor(id) {
+  const i = byKey['b:' + id];
+  $('#indoor-title').textContent = (i?.name ?? '') + ' 실내 배치도';
+  $('#indoor-frame').src = `${INDOOR_URL}?view=2d&focus=${encodeURIComponent(id)}&floor=1F`;
+  $('#indoor').classList.remove('hidden');
+  $('#indoor-close').focus();
+}
+function closeIndoor() {
+  $('#indoor').classList.add('hidden');
+  $('#indoor-frame').src = 'about:blank';
+}
+$('#detail').addEventListener('click', e => { const b = e.target.closest('[data-indoor]'); if (b) openIndoor(b.dataset.indoor); });
+$('#indoor-close').onclick = closeIndoor;
+$('#indoor').addEventListener('click', e => { if (e.target.id === 'indoor') closeIndoor(); });
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#indoor').classList.contains('hidden')) closeIndoor(); });
 $('#btn-panel').onclick = () => { $('#panel').classList.toggle('collapsed'); resize(); };
 $('#btn-reset').onclick = () => { selectedKey = null; paint(); showTab(tab); flyTo(VIEWS.home.pos.clone(), VIEWS.home.target.clone()); };
 $('#m-brand').onclick = e => { e.preventDefault(); $('#btn-reset').click(); if (isMobile()) setSheet('peek'); };

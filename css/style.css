@@ -432,3 +432,26 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
   .stops li { min-height: 44px; }
   .sim-note { font-size: 11.5px; }
 }
+
+/* ───────── 실내 배치도 (cukmap 지도 부품) ───────── */
+.indoor-btn {
+  display: flex; align-items: center; gap: 12px; width: 100%; margin: 14px 0 4px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 14px; background: #f6f8fc; color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.indoor-btn:hover { border-color: var(--accent); background: #eef3fb; }
+.indoor-btn svg { width: 26px; height: 26px; flex: 0 0 auto; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linejoin: round; }
+.indoor-btn b { display: block; font-size: 14.5px; }
+.indoor-btn small { display: block; margin-top: 2px; color: var(--ink-2); font-size: 12px; }
+.indoor { position: fixed; inset: 0; z-index: 50; background: rgba(20,24,30,.45); display: flex; align-items: center; justify-content: center; padding: 28px; }
+.indoor.hidden { display: none; }
+.indoor-card { width: min(1180px, 100%); height: min(820px, 100%); background: #fff; border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+.indoor-card header { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 12px 20px; border-bottom: 1px solid var(--line); }
+.indoor-card h2 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -0.01em; }
+.indoor-card iframe { flex: 1; width: 100%; border: 0; display: block; background: #eef0ec; }
+.indoor-card footer { padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); font-size: 11.5px; color: var(--ink-2); border-top: 1px solid var(--line); }
+@media (max-width: 900px) {
+  .indoor { padding: 0; }
+  .indoor-card { width: 100%; height: 100%; border-radius: 0; }
+  .indoor-card header { padding-top: calc(10px + env(safe-area-inset-top)); }
+}

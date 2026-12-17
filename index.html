@@ -141,6 +141,20 @@
         </section>
       </aside>
     </main>
+
+    <!-- 실내 배치도: cukmap 지도 부품 (도면은 cukmap 이 제공) -->
+    <div class="indoor hidden" id="indoor" role="dialog" aria-modal="true" aria-labelledby="indoor-title">
+      <div class="indoor-card">
+        <header>
+          <h2 id="indoor-title">실내 배치도</h2>
+          <button class="icon-btn" id="indoor-close" aria-label="닫기">
+            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </header>
+        <iframe id="indoor-frame" title="실내 배치도 (cukmap)" src="about:blank" allow="fullscreen"></iframe>
+        <footer>오른쪽 층 버튼으로 층을 바꿀 수 있어요 · 도면 제공 <a href="https://cukmap.com" target="_blank" rel="noopener">cukmap</a> (학교 공개 평면도 기반, 학교와 관계없는 비공식 자료)</footer>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="js/main.js"></script>

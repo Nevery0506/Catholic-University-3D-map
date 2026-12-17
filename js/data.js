@@ -70,6 +70,9 @@ export const CAMPUS_OVERRIDES = {
   convent: { name: '수녀원', ref: '', cat: 'religion', desc: '공식 캠퍼스맵에는 표시되지 않은 건물입니다.' },
 };
 
+// 실내 배치도가 있는 건물 (cukmap 지도 부품으로 표시 — https://github.com/cukmap/map/blob/main/docs/KIT.md)
+export const INDOOR = new Set(['mirae', 'nichols', 'kimsuhwan', 'library', 'concert', 'bambino']);
+
 // cukmap 에도 없는 건물 — 공식 캠퍼스맵을 OSM 위에 겹쳐 보고 그린 외곽선 [위도, 경도]
 // 이 외곽선 안에 있는 OSM 건물은 그리지 않습니다
 export const EXTRA_BUILDINGS = [
