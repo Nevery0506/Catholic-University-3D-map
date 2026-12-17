@@ -1,0 +1,19 @@
+# Cloudflare Worker 설정 — 배포 방법은 README 의 "교통 실시간 연동" 참고
+name = "campus3d-transit"
+main = "transit-relay.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# 이 사이트에서만 쓰도록 (쉼표로 여러 개). 로컬 테스트도 하려면 http://localhost:8000 추가
+ALLOWED_ORIGIN = "https://nevery0506.github.io,http://localhost:8000"
+# 응답 저장 시간(초) — 길수록 공공 API 호출이 줄어듦 (일일 한도 확인 후 조절)
+BUS_TTL = "20"
+SUBWAY_TTL = "90"   # 서울 실시간 지하철 키는 하루 1,000건 한도 → 90초면 하루 최대 약 960건
+# auto: 열차 위치 API → 실패하면 역 도착 정보 API 로 대신
+SUBWAY_MODE = "auto"
+# 노선 ID 를 알면 적어 두면 노선 검색 호출을 건너뜀 (모르면 비워 둠)
+# BUS_ROUTE_IDS = '{"51":"","51-1":"","51-2":"","20":""}'
+
+# 인증키는 여기 적지 말고 아래 명령으로 등록:
+#   npx wrangler secret put GG_BUS_KEY
+#   npx wrangler secret put SEOUL_SUBWAY_KEY

@@ -297,3 +297,66 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .detail h3 .ref { font-size: 14px; color: var(--ink-2); background: var(--soft); padding: 2px 8px; border-radius: 8px; vertical-align: 3px; }
 .detail .muted { color: var(--ink-3); font-size: 13px; margin: 6px 0 0; }
 .list .sub2.hit { color: var(--accent); }
+
+/* ───────── 교통 탭 ───────── */
+.veh-layer { position: absolute; inset: 0; }
+.veh-layer.hidden { display: none; }
+.veh {
+  position: absolute; left: 0; top: 0; pointer-events: auto;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border: 0; border-radius: 999px;
+  background: var(--c); color: #fff; font-size: 11.5px; font-weight: 700; white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0,0,0,.25); z-index: 4;
+}
+.veh::after { content: ''; position: absolute; left: 50%; bottom: -4px; margin-left: -4px; border: 4px solid transparent; border-bottom: 0; border-top-color: var(--c); }
+.veh b { font-weight: 800; }
+.veh.rail b { background: rgba(255,255,255,.22); border-radius: 6px; padding: 0 4px; }
+.veh.small { padding: 2px 6px; font-size: 10px; }
+.veh.small.rail { font-size: 0; padding: 4px; }
+.veh.small.rail b { font-size: 10px; }
+.veh.on { z-index: 6; outline: 3px solid #ff8a00; outline-offset: 1px; font-size: 13px; padding: 4px 10px; }
+.stop-label {
+  position: absolute; left: 0; top: 0; font-size: 11px; font-weight: 700; color: #1d1f22; white-space: nowrap;
+  background: rgba(255,255,255,.92); padding: 2px 7px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.15);
+}
+.sim-note { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #8a5a00; background: #fff6e0; border-radius: 10px; padding: 7px 10px; margin: 0 0 10px; line-height: 1.45; }
+.sim-note i { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #f0a400; animation: blink 1.6s infinite; }
+@keyframes blink { 50% { opacity: .25; } }
+.rbadge { display: grid; place-items: center; min-width: 40px; height: 26px; padding: 0 6px; border-radius: 8px; background: var(--c); color: #fff; font-size: 13px; font-weight: 800; flex: 0 0 auto; }
+.list.routes li { gap: 10px; }
+.list.routes li.off { opacity: .45; }
+.list.routes .name em { font-style: normal; font-size: 12px; font-weight: 700; color: var(--ink-2); margin-left: 3px; }
+.list.routes .run { font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
+.list.routes .eye { border: 0; background: none; font-size: 14px; color: var(--ink-2); padding: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 10px 14px; font-size: 12px; color: var(--ink-2); padding: 10px 2px 14px; border-top: 1px solid var(--line); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend .sw { width: 18px; height: 8px; border-radius: 3px; display: inline-block; }
+.legend .sw.bus { background: linear-gradient(90deg, #33a23d 0 33%, #0c9c8b 33% 66%, #2f80ed 66%); }
+#view-transit .back { align-self: flex-start; margin-top: 16px; }
+.line-head { display: flex; align-items: center; gap: 12px; margin: 14px 0 12px; }
+.line-head h3 { margin: 0; font-size: 20px; font-weight: 800; }
+.line-head .catline { margin: 2px 0 0; font-size: 13px; color: var(--ink-2); }
+.seg.dirs { display: flex; gap: 4px; padding: 4px; background: var(--soft); border-radius: 12px; margin-bottom: 10px; }
+.seg.dirs button { flex: 1; border: 0; background: none; border-radius: 9px; padding: 7px 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.seg.dirs button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+.stops { list-style: none; margin: 0; padding: 0 0 16px; overflow-y: auto; flex: 1; }
+.stops li { position: relative; display: flex; align-items: center; gap: 8px; min-height: 46px; padding-left: 52px; font-size: 14px; }
+.stops li::before { content: ''; position: absolute; left: 24px; top: 0; bottom: 0; width: 5px; background: var(--c); }
+.stops li:first-child::before { top: 50%; }
+.stops li:last-child::before { bottom: 50%; }
+.stops .node { position: absolute; left: 19px; top: 50%; margin-top: -7.5px; width: 15px; height: 15px; border-radius: 50%; background: #fff; border: 3px solid var(--c); box-sizing: border-box; }
+.stops .name { flex: 1; }
+.stops .eta { font-size: 12px; font-weight: 700; color: #d2402b; white-space: nowrap; }
+.stops .vmark { position: absolute; left: 10px; top: -12px; width: 34px; height: 24px; border: 2px solid var(--c); border-radius: 8px; background: #fff; font-size: 13px; line-height: 1; padding: 0; z-index: 1; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.stops li:first-child .vmark { top: 11px; }
+#view-transit .dist { display: grid; gap: 6px; margin: 4px 0 10px; }
+#view-transit .dist div { display: flex; justify-content: space-between; font-size: 14px; padding: 9px 12px; background: var(--soft); border-radius: 12px; }
+#view-transit .muted { color: var(--ink-3); font-size: 12.5px; }
+.sim-note.live { color: #1d6b3a; background: #e6f6ec; }
+.sim-note.live i { background: #22a356; }
+.sim-note.wait { color: var(--ink-2); background: var(--soft); }
+.sim-note.wait i { background: var(--ink-3); }
+.sim-note.err { color: #a3321e; background: #fdecea; }
+.sim-note.err i { background: #e0452b; animation: none; }
+.sim-note small { display: block; color: inherit; opacity: .75; font-size: 11px; word-break: break-all; }
+.veh.live { box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0,0,0,.3); }
