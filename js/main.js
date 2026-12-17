@@ -231,7 +231,7 @@ const allBuildingBoxes = [];
 
 // OSM 에 없는 건물(js/data.js EXTRA_BUILDINGS)을 같은 형식으로 추가
 const extraBuildings = EXTRA_BUILDINGS.map(e => ({
-  id: 'x:' + e.id, c: 1, extra: e, h: (e.floors ?? 4) * 3.5 + 1, lv: e.floors,
+  id: 'x:' + e.id, c: 1, extra: e, h: (e.floors ?? e.estFloors ?? 4) * 3.6 + 1, lv: e.floors,
   p: e.poly.map(([lat, lng]) => toXZ(lat, lng)),
   hole: e.hole?.map(([lat, lng]) => toXZ(lat, lng)),
 }));
@@ -239,6 +239,9 @@ const extraBuildings = EXTRA_BUILDINGS.map(e => ({
 const replaced = b => extraBuildings.some(e => insidePolygon(...centroid(b.p), e.p));
 
 for (const b of [...data.buildings.filter(b => !replaced(b)), ...extraBuildings]) {
+  // 층수를 아는 캠퍼스 건물은 그 층수로 높이를 다시 잡음 (floors: 확인된 층수, estFloors: 공식 지도 그림 기준 추정)
+  const fl = b.c && (CAMPUS_OVERRIDES[b.id]?.floors ?? CAMPUS_OVERRIDES[b.id]?.estFloors);
+  if (fl) b.h = fl * 3.6 + 1;
   const shape = shapeOf(b.p);
   if (b.hole) shape.holes.push(new THREE.Path(b.hole.map(([x, z]) => new THREE.Vector2(x, -z))));
   const geo = new THREE.ExtrudeGeometry(shape, { depth: b.h, bevelEnabled: false });
