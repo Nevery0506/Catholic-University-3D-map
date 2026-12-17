@@ -2,6 +2,9 @@
 // 중계 서버 주소(js/transit-config.js)가 없으면 "시뮬레이션"(배차 간격·속도로 계산한 가상 위치),
 // 있으면 실시간 위치(js/transit-live.js). 실시간 연결이 실패한 종류는 시뮬레이션으로 대신 표시.
 import * as THREE from 'three';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLive } from './transit-live.js';
 import { TRANSIT_RELAY_URL } from './transit-config.js';
 
@@ -14,8 +17,9 @@ export const LINES = {
   local:  { label: '1호선', type: '완행',   color: '#0052a4', kind: 'rail', headway: 6 * 60,  vmax: 22,  accel: 0.8, dwell: 30, cars: 10 },
   express:{ label: '1호선', type: '급행',   color: '#e0262b', kind: 'rail', headway: 12 * 60, vmax: 26,  accel: 0.8, dwell: 35, cars: 10 },
 };
-const WIDTHS = { bus: [2.2, 7, 16], rail: [1.6, 9, 20] };   // 가까이선 차량(전동차 폭 3.1m)보다 가늘게
-const bandOf = d => (d < 800 ? 0 : d < 2000 ? 1 : 2);
+// 노선선 굵기: 화면 픽셀 기준이라 확대·축소해도 같은 굵기 (선택한 노선은 굵게)
+const LINE_PX = { bus: 4, rail: 5, focus: 2 };
+const DIM_TO = new THREE.Color('#d6d8d4');   // 다른 노선 선택 시 흐리게 (지면색 쪽으로)
 const ORDER = ['51', '51-1', '51-2', '20', 'local', 'express'];
 const BUS_SCALE = 1.7;              // 멀리서도 보이도록 버스는 실제보다 크게
 const CAR_LEN = 19.5, CAR_GAP = 1;  // 전동차 한 칸 길이
@@ -87,21 +91,6 @@ const sAt = (pr, t) => {
   return pr.S[i] + (pr.S[i + 1] - pr.S[i]) * (f - i);
 };
 
-/* ───────── 3D 리본 (노선선) ───────── */
-function ribbonGeo(pts, width, y) {
-  const v = [], idx = [];
-  for (let i = 0; i < pts.length; i++) {
-    const [x, z] = pts[i];
-    const [px, pz] = pts[Math.max(0, i - 1)], [nx, nz] = pts[Math.min(pts.length - 1, i + 1)];
-    let dx = nx - px, dz = nz - pz; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-    v.push(x - dz * width / 2, y, z + dx * width / 2, x + dz * width / 2, y, z - dx * width / 2);
-    if (i) { const a = (i - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-  g.setIndex(idx);
-  return g;
-}
 // 노선을 진행 방향 오른쪽(버스, 우측통행)으로 조금 밀어 양방향이 겹치지 않게
 function offsetPts(pts, d) {
   return pts.map((p, i) => {
@@ -140,21 +129,21 @@ export async function createTransit({ scene, camera, container, layer, view, ext
   const liveWait = kind => live?.state[kind].status === 'wait';
   const groups = ORDER.map(key => ({ key, L: LINES[key], dirs: routes.filter(r => r.key === key) })).filter(g => g.dirs.length);
 
-  /* 노선선 */
-  const lineMats = {};
-  for (const g of groups) {
-    lineMats[g.key] = new THREE.MeshBasicMaterial({ color: g.L.color, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -10 });
-    for (const r of g.dirs) {
-      // 멀리서 볼수록 굵게: 확대 단계별로 3가지 굵기를 만들어 두고 바꿔 끼움
-      r.mesh = new THREE.Group();
-      r.bands = WIDTHS[r.isBus ? 'bus' : 'rail'].map(w => {
-        const m = new THREE.Mesh(ribbonGeo(r.P.pts, w, r.isBus ? 0.6 : 0.7), lineMats[g.key]);
-        m.renderOrder = 2;
-        r.mesh.add(m);
-        return m;
-      });
-      group.add(r.mesh);
-    }
+  /* 노선선 (Line2: 화면 픽셀 굵기, 모서리 둥글게 → 확대·축소해도 깨지지 않음) */
+  const lineMats = [];
+  for (const g of groups) for (const r of g.dirs) {
+    const geo = new LineGeometry();
+    geo.setPositions(r.P.pts.flatMap(([x, z]) => [x, r.isBus ? 1.0 : 1.2, z]));
+    // 멀리서 지면·도로와 깊이가 겹쳐 점선처럼 끊기지 않도록 앞으로 당겨 그림 (건물에는 계속 가려짐)
+    const mat = new LineMaterial({ color: g.L.color, linewidth: LINE_PX[r.isBus ? 'bus' : 'rail'],
+      polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -800 });
+    r.baseColor = new THREE.Color(g.L.color);
+    r.mesh = new Line2(geo, mat);
+    r.mesh.computeLineDistances();
+    r.mesh.renderOrder = 2;
+    r.mesh.frustumCulled = false;
+    lineMats.push(mat);
+    group.add(r.mesh);
   }
 
   /* 정류장 표시 (노선 선택 시) */
@@ -330,11 +319,14 @@ export async function createTransit({ scene, camera, container, layer, view, ext
   function paintLines() {
     for (const g of groups) {
       const on = !hiddenLines.has(g.key);
-      const dim = focusLine && focusLine !== g.key;
-      lineMats[g.key].opacity = dim ? 0.18 : 0.85;
+      const dim = focusLine && focusLine !== g.key, focus = focusLine === g.key;
       for (const r of g.dirs) {
         r.mesh.visible = on;
-        r.mesh.scale.y = 1;
+        // 투명도 대신 색을 섞어 흐리게 (투명하면 선 이음매가 겹쳐 얼룩짐)
+        r.mesh.material.color.copy(r.baseColor).lerp(DIM_TO, dim ? 0.75 : 0);
+        r.mesh.material.linewidth = LINE_PX[r.isBus ? 'bus' : 'rail'] + (focus ? LINE_PX.focus : 0);
+        r.mesh.renderOrder = focus ? 3 : 2;
+        r.mesh.position.y = focus ? 0.6 : 0;   // 겹치는 구간에서 선택한 노선이 위로
       }
     }
     stopGroup.clear();
@@ -552,12 +544,11 @@ export async function createTransit({ scene, camera, container, layer, view, ext
 
   /* 매 프레임 */
   let lastPanel = 0, ctrl = null;
-  let band = -1;
   function update(nowMs, controls, flying) {
     ctrl = controls;
     if (!active) return;
-    const b = bandOf(camera.position.distanceTo(controls.target));
-    if (b !== band) { band = b; for (const r of routes) r.bands.forEach((m, i) => (m.visible = i === b)); }
+    const W = container.clientWidth, H = container.clientHeight;
+    for (const m of lineMats) m.resolution.set(W, H);
     simulate();
     updateLabels();
     if (followId) {
