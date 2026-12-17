@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { BUILDING_CATEGORIES, CAMPUS_OVERRIDES, EXTRA_BUILDINGS, INDOOR, LANDMARKS, PLACE_CATEGORIES, PLACE_NOTES } from './data.js';
 import { MY_PLACES } from './places.js';
 import { createTransit } from './transit.js';
+import { createIndoor } from './indoor.js';
 
 const [data, cukmap] = await Promise.all(['data/osm.json', 'data/cukmap-buildings.json'].map(u => fetch(u).then(r => r.json())));
 let transit = null;   // 교통 탭 (아래에서 생성)
@@ -512,6 +513,7 @@ function updateLabels() {
   for (const [, , i] of order) {
     const pinned = i.key === selectedKey || i === hovered;
     if (i.type === 'place' && !visiblePlace(i) && !pinned) { setVisible(i, false); continue; }
+    if (indoor?.active?.item === i) { setVisible(i, false); continue; }   // 실내 3D 중에는 그 건물 이름표 숨김
     tmpV.set(i.x, i.type === 'building' ? i.h + 6 : i.type === 'station' ? i.h : i.type === 'landmark' ? i.h : 3, i.z).project(camera);
     const x = (tmpV.x * .5 + .5) * W, y = (-tmpV.y * .5 + .5) * H;
     if (!(tmpV.z < 1 && x > -60 && x < W + 60 && y > -30 && y < H + 40)) { setVisible(i, false); continue; }
@@ -559,6 +561,7 @@ function paint() {
 function setHover(i) { if (i !== hovered) { hovered = i; paint(); } }
 
 function select(key, { fly = true } = {}) {
+  if (indoor?.active && indoor.active.item.key !== key) indoor.close();
   selectedKey = key;
   const i = byKey[key];
   paint();
@@ -621,6 +624,7 @@ let tab = 'buildings';
 let buildingCat = null, placeCat = null, origin = 'campus';
 
 function showTab(name) {
+  indoor?.close();
   tab = name;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === name));
   $('#view-buildings').classList.toggle('hidden', name !== 'buildings');
@@ -733,7 +737,8 @@ function showDetail(i) {
         ${i.estimated ? '<span class="tag">위치 추정</span>' : ''}
       </div>
       ${i.desc ? `<p>${i.desc}</p>` : ''}
-      ${INDOOR.has(i.cuk?.id) ? `<button class="indoor-btn" data-indoor="${i.cuk.id}"><svg viewBox="0 0 24 24"><path d="M3 3h18v18H3zM3 10h8v11M11 3v4M15 10h6M15 10v5"/></svg><span><b>실내 배치도 보기</b><small>층별 강의실·시설 위치 · cukmap 제공</small></span></button>` : ''}
+      ${INDOOR.has(i.cuk?.id) ? `<button class="indoor-btn" data-indoor3d="${i.cuk.id}"><svg viewBox="0 0 24 24"><path d="M12 2l9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 17l9 5 9-5"/></svg><span><b>실내 3D로 보기</b><small>층별 벽·창·문과 강의실 이름 · 자료 cukmap</small></span></button>
+        <button class="indoor-sub" data-indoor="${i.cuk.id}">평면도로 보기</button>` : ''}
       <div class="menu"><b>시설</b>${i.facilities.length
         ? `<ul>${i.facilities.map(f => `<li>${f}</li>`).join('')}</ul>`
         : '<p class="muted">등록된 시설 정보가 없습니다.</p>'}</div>
@@ -795,7 +800,30 @@ function closeIndoor() {
   $('#indoor').classList.add('hidden');
   $('#indoor-frame').src = 'about:blank';
 }
-$('#detail').addEventListener('click', e => { const b = e.target.closest('[data-indoor]'); if (b) openIndoor(b.dataset.indoor); });
+$('#detail').addEventListener('click', e => {
+  const b = e.target.closest('[data-indoor]'); if (b) return openIndoor(b.dataset.indoor);
+  const t = e.target.closest('[data-indoor3d]'); if (t) open3D(t);
+});
+
+// 실내 3D: 건물 외벽을 걷어 내고 층별 실내를 이 지도 안에 그림 (js/indoor.js)
+let indoor = null;
+async function open3D(btn) {
+  const item = byKey['b:' + btn.dataset.indoor3d];
+  if (!item || !indoor) return;
+  const label = btn.querySelector('b'), old = label.textContent;
+  try {
+    const cur = await indoor.open(item, { onLoading: on => { btn.disabled = on; label.textContent = on ? '실내 자료 불러오는 중…' : old; } });
+    if (!cur) return;
+    if (isMobile()) setSheet('peek');
+    const target = new THREE.Vector3(item.x, indoor.levelY(), item.z);
+    const dir = new THREE.Vector3().subVectors(camera.position, controls.target).setY(0).normalize();
+    const dist = isMobile() ? 150 : 110;
+    flyTo(target.clone().add(dir.multiplyScalar(dist)).setY(target.y + dist * 1.35), target, 1000);
+  } catch (err) {
+    console.warn(err);
+    label.textContent = '불러오지 못했어요 · 다시 누르기';
+  }
+}
 $('#indoor-close').onclick = closeIndoor;
 $('#indoor').addEventListener('click', e => { if (e.target.id === 'indoor') closeIndoor(); });
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#indoor').classList.contains('hidden')) closeIndoor(); });
@@ -977,6 +1005,12 @@ function resize() {
 new ResizeObserver(resize).observe(container);
 if (isMobile()) setSheet('peek'); else resize();
 
+indoor = createIndoor({
+  scene, camera, container, layer: labelLayer, M_LON, M_LAT, LAT0, LON0,
+  // 층을 바꾸면 카메라도 그 층 높이만큼 함께 이동
+  onFloor: dy => { const d = new THREE.Vector3(0, dy, 0); flyTo(camera.position.clone().add(d), controls.target.clone().add(d), 450); },
+});
+
 /* ───────────────────────── 교통 (버스·전철) ───────────────────────── */
 try {
   transit = await createTransit({
@@ -999,6 +1033,7 @@ renderer.setAnimationLoop(now => {
   controls.update();
   renderer.render(scene, camera);
   updateLabels();
+  indoor?.update();
 });
 
 $('#loading').classList.add('done');

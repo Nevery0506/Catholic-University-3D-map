@@ -455,3 +455,32 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
   .indoor-card { width: 100%; height: 100%; border-radius: 0; }
   .indoor-card header { padding-top: calc(10px + env(safe-area-inset-top)); }
 }
+
+/* ───────── 실내 3D ───────── */
+.indoor-sub { display: block; margin: 2px 0 6px auto; border: 0; background: none; padding: 4px 2px; font: inherit; font-size: 12.5px; color: var(--ink-2); text-decoration: underline; cursor: pointer; }
+.indoor-btn:disabled { opacity: .7; cursor: progress; }
+.floorbar {
+  position: absolute; z-index: 3; top: 16px; left: 64px;
+  display: flex; align-items: center; gap: 2px; max-width: calc(100% - 520px);
+  padding: 4px; border-radius: 14px; background: rgba(255,255,255,.97); box-shadow: 0 2px 10px rgba(0,0,0,.16);
+  overflow-x: auto; scrollbar-width: none;
+}
+.floorbar::-webkit-scrollbar { display: none; }
+.floorbar.hidden { display: none; }
+.floorbar .fb-name { padding: 0 10px 0 8px; font-size: 13px; font-weight: 800; white-space: nowrap; color: var(--ink); }
+.floorbar button { flex: 0 0 auto; min-width: 40px; height: 34px; padding: 0 8px; border: 0; border-radius: 10px; background: none; font: inherit; font-size: 13px; font-weight: 700; color: var(--ink-2); cursor: pointer; }
+.floorbar button:hover { background: var(--soft); }
+.floorbar button.on { background: var(--accent); color: #fff; }
+.floorbar .fb-exit { margin-left: 4px; border-left: 1px solid var(--line); border-radius: 0 10px 10px 0; color: var(--ink); }
+.room {
+  position: absolute; left: 0; top: 0; pointer-events: none; white-space: nowrap;
+  padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.92); box-shadow: 0 1px 3px rgba(0,0,0,.18);
+  font-size: 11px; line-height: 1.25; color: var(--ink); text-align: center;
+}
+.room b { display: block; font-size: 10px; font-weight: 700; color: var(--accent); }
+.room.bare { background: rgba(255,255,255,.75); box-shadow: none; padding: 1px 4px; }
+.room.bare b { color: var(--ink-2); font-weight: 600; }
+.room.stair { background: #5b6470; color: #fff; font-size: 10px; font-weight: 700; }
+@media (max-width: 900px) {
+  .floorbar { top: calc(env(safe-area-inset-top) + 98px); left: 12px; max-width: calc(100% - 24px); }
+}
