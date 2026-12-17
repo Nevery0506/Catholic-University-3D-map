@@ -18,6 +18,9 @@
 //       배포 후 /bus, /subway 의 debug 항목과 실제 응답을 보고 맞춰야 할 수 있습니다.
 
 const BUS_ROUTES = ['51', '51-1', '51-2', '20'];
+// 경기도 노선 ID (2026-12 실제 조회 결과). 매번 검색하지 않아 호출 수·실패 위험이 줄어듦. BUS_ROUTE_IDS 로 덮어쓸 수 있음
+const DEFAULT_ROUTE_IDS = { '51': '241281001', '51-1': '241281002', '51-2': '241281003', '20': '210000062' };
+const STALE_MS = 120000;   // 한 노선 조회가 실패하면 마지막 성공 결과를 이 시간까지 대신 씀
 const BUS_REGION = '부천';
 // 지도 주변 1호선 역 (이 역들 근처 열차만 돌려줌)
 const RAIL_STATIONS = ['오류동', '온수', '역곡', '소사', '부천', '중동'];
@@ -27,7 +30,8 @@ const GG = 'https://apis.data.go.kr/6410000';
 const SEOUL = 'http://swopenapi.seoul.go.kr/api/subway';
 
 /* ───────── 공통 ───────── */
-const memo = new Map();   // key → { t, ttl, value | promise }
+const memo = new Map();
+const lastGood = new Map();   // 노선별 마지막 성공 결과   // key → { t, ttl, value | promise }
 async function cached(key, ttlSec, fn) {
   const hit = memo.get(key);
   const now = Date.now();
@@ -53,9 +57,19 @@ function findList(obj, name) {
   return [];
 }
 
-async function getJSON(url, label) {
-  const res = await fetch(url, { headers: { accept: 'application/json' }, cf: { cacheTtl: 0 } });
-  const text = await res.text();
+// 공공 API 서버가 가끔 느리거나 끊김(522 등) → 8초 제한, 실패하면 한 번 더 시도
+async function getJSON(url, label, tries = 2) {
+  let res, text;
+  for (let i = 0; i < tries; i++) {
+    try {
+      res = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+      text = await res.text();
+      if (res.ok || res.status < 500) break;
+    } catch (e) {
+      if (i === tries - 1) throw new Error(`${label}: ${e.name === 'TimeoutError' ? '응답 시간 초과' : e.message}`);
+    }
+    await new Promise(r => setTimeout(r, 600));
+  }
   if (!res.ok) throw new Error(`${label}: HTTP ${res.status} ${text.slice(0, 120)}`);
   try { return JSON.parse(text); }
   catch { throw new Error(`${label}: JSON 아님 — ${text.slice(0, 160)}`); }   // 키 오류는 XML 로 오는 경우가 많음
@@ -76,7 +90,7 @@ function ggCheck(j, label) {
 }
 
 async function routeIds(env) {
-  const fixed = env.BUS_ROUTE_IDS ? JSON.parse(env.BUS_ROUTE_IDS) : {};
+  const fixed = { ...DEFAULT_ROUTE_IDS, ...(env.BUS_ROUTE_IDS ? JSON.parse(env.BUS_ROUTE_IDS) : {}) };
   const out = {};
   for (const ref of BUS_ROUTES) {
     if (fixed[ref]) { out[ref] = String(fixed[ref]); continue; }
@@ -104,30 +118,39 @@ const routeStations = (routeId, env) => cached(`st:${routeId}`, 86400, async () 
 async function getBus(env) {
   if (!env.GG_BUS_KEY) return { ok: false, error: 'GG_BUS_KEY 가 설정되지 않았습니다' };
   return cached('bus', num(env.BUS_TTL) ?? 20, async () => {
-    const ids = await routeIds(env);
+    let ids;
+    try { ids = await routeIds(env); } catch { ids = { ...DEFAULT_ROUTE_IDS }; }
     const buses = [], errors = [], routes = {};
     await Promise.all(BUS_ROUTES.map(async ref => {
       const routeId = ids[ref];
       routes[ref] = { routeId };
       if (!routeId) { errors.push(`${ref}: 노선 ID 를 찾지 못함 (BUS_ROUTE_IDS 로 지정 가능)`); return; }
+      const pushStale = err => {
+        const last = lastGood.get(ref);
+        if (last && Date.now() - last.t < STALE_MS) { buses.push(...last.buses); routes[ref].stale = true; }
+        else errors.push(err);
+      };
       try {
+        const mine = [];
         const [stations, j] = await Promise.all([
           routeStations(routeId, env),
           getJSON(ggURL('buslocationservice', 'getBusLocationListv2', { routeId }, env), `버스 위치 ${ref}`),
         ]);
-        if (ggCheck(j, `버스 위치 ${ref}`)) return;
+        if (ggCheck(j, `버스 위치 ${ref}`)) { lastGood.set(ref, { t: Date.now(), buses: [] }); return; }
         const bySeq = new Map(stations.map(s => [s.seq, s]));
         const pick = s => (s ? { n: s.n, lat: s.lat, lng: s.lng } : null);
         for (const b of findList(j, 'busLocationList')) {
           const seq = num(b.stationSeq);
-          buses.push({
+          mine.push({
             ref, plate: b.plateNo ?? b.vehId ?? null, seq,
             state: num(b.stateCd),                 // 0 교차로 통과, 1 정류소 도착, 2 정류소 출발 (문서 기준, 미확인)
             cur: pick(bySeq.get(seq)), prev: pick(bySeq.get(seq - 1)), next: pick(bySeq.get(seq + 1)),
             crowded: num(b.crowded), seats: num(b.remainSeatCnt), low: b.lowPlate === 1 || b.lowPlate === '1',
           });
         }
-      } catch (e) { errors.push(String(e.message ?? e)); }
+        buses.push(...mine);
+        lastGood.set(ref, { t: Date.now(), buses: mine });
+      } catch (e) { pushStale(String(e.message ?? e)); }
     }));
     return { ok: errors.length < BUS_ROUTES.length, t: Date.now(), routes, buses, errors };
   });
