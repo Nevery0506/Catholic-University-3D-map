@@ -101,6 +101,7 @@ python3 scripts/build_transit.py
 ## 캠퍼스 건물 정보 출처
 - 외곽선·높이·층수: [cukmap](https://github.com/cukmap/map) (국토지리정보원 2025 수치지도, 학교 공개 평면도, 건축물대장 — [자료 출처](https://github.com/cukmap/map/blob/main/docs/SOURCES.md)) → `scripts/build_cukmap.py` → `data/cukmap-buildings.json`
   - cukmap 코드는 MIT (© Make the CUKmap contributors), 지도 데이터는 출처별 조건을 따릅니다. 지도 아래 「cukmap · 자료 출처」 표기를 지우지 마세요.
+  - 실내 3D(`js/indoor.js`): 실내 도면이 있는 6개 동은 cukmap 지도 부품의 `shape({ indoor })`로 층별 벽·창·문·방 이름을 실행 중에 받아 그립니다. cukmap이 실내 도면을 공개 저장소에 두지 않으므로 이 저장소에도 저장하지 않습니다.
   - 프란치스코관은 cukmap에도 없어 공식 캠퍼스맵을 겹쳐 보고 직접 그림 → `js/data.js` `EXTRA_BUILDINGS`
 - 이름·동 코드·이정표: 가톨릭대학교 공식 캠퍼스맵 (2025)
 - 건물별 시설: 제31대 총학생회 「가대Map.zip」
@@ -121,6 +122,7 @@ python3 scripts/build_transit.py
 | `worker/` | 실시간 중계 서버 (Cloudflare Worker) |
 | `data/transit.json` | OSM 노선(경로·정류장)을 변환한 데이터 |
 | `scripts/build_transit.py` | 노선 다운로드 + 변환 스크립트 |
+| `js/indoor.js` | 실내 3D (cukmap 지도 부품에서 층별 실내 자료를 받아 입체로 그림) |
 | `data/cukmap-buildings.json` | cukmap 캠퍼스 건물(외곽·덩어리별 높이·층수) 변환 데이터 |
 | `scripts/build_cukmap.py` | cukmap 저장소 → 위 파일 변환 스크립트 |
 | `vendor/three/` | three.js r170 (MIT) |
