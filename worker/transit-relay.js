@@ -6,7 +6,7 @@
 //  3) 응답을 잠깐(기본 20~30초) 저장해 두고 여러 사람이 나눠 써서 호출 횟수(일일 한도) 절약
 //
 // 비밀값 (wrangler secret put 으로 등록, 코드·저장소에 넣지 않음)
-//   GG_BUS_KEY        공공데이터포털 인증키 (Decoding 키) — 경기도 버스위치정보·버스노선 조회 활용신청 필요
+//   GG_BUS_KEY        공공데이터포털 인증키 (Encoding·Decoding 어느 쪽이든 됨) — 경기도 버스위치정보·버스노선 조회 활용신청 필요
 //   SEOUL_SUBWAY_KEY  서울 열린데이터광장 "실시간 지하철" 인증키
 // 설정 (wrangler.toml [vars])
 //   ALLOWED_ORIGIN    허용할 사이트 주소, 쉼표로 여러 개 (예: https://nevery0506.github.io)
@@ -64,7 +64,9 @@ async function getJSON(url, label) {
 /* ───────── 경기도 버스 ───────── */
 function ggURL(svc, op, params, env) {
   const q = new URLSearchParams({ ...params, format: 'json' });
-  return `${GG}/${svc}/v2/${op}?serviceKey=${encodeURIComponent(env.GG_BUS_KEY)}&${q}`;
+  // 인증키가 이미 인코딩된 형태(%2B, %3D 등 포함)면 그대로, 아니면 인코딩해서 붙임
+  const key = String(env.GG_BUS_KEY).trim();
+  return `${GG}/${svc}/v2/${op}?serviceKey=${/%[0-9A-Fa-f]{2}/.test(key) ? key : encodeURIComponent(key)}&${q}`;
 }
 function ggCheck(j, label) {
   const h = j?.response?.msgHeader ?? j?.msgHeader;
